@@ -7,7 +7,12 @@
 #                               Nothing is public until the draft is
 #                               published by hand.
 #   "Run workflow" button    -> the same test and build, kept as a workflow
-#                               artifact. No tag and no release are made.
+#                               artifact for 14 days. No tag and no release
+#                               are made.
+#
+# The build job hands the files to the publish job as a workflow artifact.
+# On a tag it is kept for one day only: the files live on in the release,
+# and artifacts count against the account's Actions storage allowance.
 #
 # Build provenance (a statement signed by GitHub saying which commit and
 # workflow produced the exe) is added only while the repository is public:
@@ -109,6 +114,9 @@ jobs:
           name: clone-bay-windows-x64
           path: dist/
           if-no-files-found: error
+          # A tag's files go on to the draft release within minutes; a dry
+          # run's artifact is its only output, so it is kept longer.
+          retention-days: ${{ github.ref_type == 'tag' && 1 || 14 }}
 
   # Runs none of the project's code: it only signs and publishes what the
   # build job produced.
