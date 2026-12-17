@@ -16,7 +16,7 @@ use crate::app::test_support::{
     click, harness_with, press_esc, press_mouse_back, press_window_close, settle, shows,
     wait_until, Ui,
 };
-use crate::formation_flow::FormationFlow;
+use crate::formation_flow::{FormationFlow, Step};
 use crate::services::test_support::EveGate;
 use crate::services::Services;
 
@@ -677,6 +677,40 @@ fn a_run_of_typing_is_one_step_but_separate_runs_are_separate() {
     flow_mut(&mut ui).undo();
     assert_eq!(state(&ui), original, "the whole first run went in one step");
     assert!(!flow(&ui).can_undo());
+}
+
+#[test]
+fn a_frame_records_its_change_before_carrying_out_undo_or_redo() {
+    let dir = profile();
+    let mut ui = editor(dir.path(), EveStatus::NotRunning);
+    let original = flow(&ui).formations.clone();
+
+    // A frame that changes nothing records nothing.
+    flow_mut(&mut ui).finish_frame(original.clone(), false, None, 1.0);
+    assert!(!flow(&ui).can_undo());
+
+    // A frame that renames is one step.
+    flow_mut(&mut ui).formations.get_mut(13).unwrap().name = "renamed".to_owned();
+    flow_mut(&mut ui).finish_frame(original.clone(), false, None, 2.0);
+    assert!(flow(&ui).can_undo());
+
+    // Undo pressed in a frame that also changed something takes back that
+    // frame's change, not the one before it.
+    let before = flow(&ui).formations.clone();
+    flow_mut(&mut ui).formations.get_mut(13).unwrap().name = "again".to_owned();
+    flow_mut(&mut ui).finish_frame(before, false, Some(Step::Undo), 3.0);
+    assert_eq!(flow(&ui).formations.get(13).unwrap().name, "renamed");
+
+    // A frame where only Undo or Redo was pressed.
+    let press = |ui: &mut Ui, step: Step, now: f64| {
+        let unchanged = flow(ui).formations.clone();
+        flow_mut(ui).finish_frame(unchanged, false, Some(step), now);
+    };
+    press(&mut ui, Step::Redo, 4.0);
+    assert_eq!(flow(&ui).formations.get(13).unwrap().name, "again");
+    press(&mut ui, Step::Undo, 5.0);
+    press(&mut ui, Step::Undo, 6.0);
+    assert_eq!(flow(&ui).formations, original);
 }
 
 #[test]

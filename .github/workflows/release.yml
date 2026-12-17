@@ -8,14 +8,18 @@
 #                               published by hand.
 #   "Run workflow" button    -> the same test and build, kept as a workflow
 #                               artifact for 14 days. No tag and no release
-#                               are made.
+#                               are made, and nothing is signed or attested:
+#                               the signing key and build provenance are
+#                               only used for a version tag, never for code
+#                               on a branch that hasn't been released.
 #
 # The build job hands the files to the publish job as a workflow artifact.
 # On a tag it is kept for one day only: the files live on in the release,
 # and artifacts count against the account's Actions storage allowance.
 #
 # Build provenance (a statement signed by GitHub saying which commit and
-# workflow produced the exe) is added only while the repository is public:
+# workflow produced the exe) is added only for a tag, and only while the
+# repository is public:
 # GitHub does not offer it for private repositories on a personal plan.
 #
 # Actions are pinned to a commit so they can't change under us. Update the
@@ -154,19 +158,19 @@ jobs:
           tar -xzf "$RUNNER_TEMP/minisign-0.12-linux.tar.gz" -C "$RUNNER_TEMP" \
             minisign-linux/x86_64/minisign
 
+      # Only a tag (checked above to be on main and to match the version) is
+      # signed. A "Run workflow" dry run builds whatever branch was picked, and
+      # the key that every copy of the app trusts must never sign that.
       - name: Sign the checksum file
+        if: github.ref_type == 'tag'
         env:
-          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+          MINISIGN_SECRET_KEY: ${{ github.ref_type == 'tag' && secrets.MINISIGN_SECRET_KEY || '' }}
         run: |
           # The app only installs an update whose checksum file carries
           # this signature.
           if [ -z "$MINISIGN_SECRET_KEY" ]; then
-            if [ "$GITHUB_REF_TYPE" = "tag" ]; then
-              echo "::error::The MINISIGN_SECRET_KEY secret is missing, so the release can't be signed."
-              exit 1
-            fi
-            echo "No signing key here: the dry run is left unsigned."
-            exit 0
+            echo "::error::The MINISIGN_SECRET_KEY secret is missing, so the release can't be signed."
+            exit 1
           fi
           minisign="$RUNNER_TEMP/minisign-linux/x86_64/minisign"
           umask 077
@@ -182,7 +186,7 @@ jobs:
           "$minisign" -V -P "$key" -m dist/SHA256SUMS.txt -x dist/SHA256SUMS.txt.minisig
 
       - name: Attest build provenance
-        if: ${{ !github.event.repository.private }}
+        if: ${{ github.ref_type == 'tag' && !github.event.repository.private }}
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/${{ needs.build.outputs.asset }}

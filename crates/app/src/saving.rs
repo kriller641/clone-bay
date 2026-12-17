@@ -143,6 +143,9 @@ impl<E: SaveError> Saving<E> {
                 Ok(())
             }
             Err(error) => {
+                // The tick vouched for one attempt only. Whatever stopped
+                // it, the next save has to be vouched for again.
+                self.eve_closed_confirmed = false;
                 if error.eve_unknown() {
                     self.needs_eve_confirmation = true;
                 }

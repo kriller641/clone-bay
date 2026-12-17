@@ -8,7 +8,7 @@ use eframe::egui;
 
 use crate::formation_flow::{
     format_km, format_number, nudged, parse_degrees, parse_distance_km, parse_factor, parse_km,
-    FormationFlow, NUDGE,
+    FormationFlow, Step, NUDGE,
 };
 use crate::list_model::counted;
 use crate::viewer::{self, Camera, Picked};
@@ -162,16 +162,8 @@ pub fn draw(ui: &mut egui::Ui, flow: &mut FormationFlow) -> Request {
                 });
         });
     }
-    if flow.formations != before {
-        let now = ui.input(|input| input.time);
-        flow.record_change(before, typing, now);
-    }
-    // Only now, so that undoing isn't itself recorded as a change.
-    match step {
-        Some(Step::Undo) => flow.undo(),
-        Some(Step::Redo) => flow.redo(),
-        None => {}
-    }
+    let now = ui.input(|input| input.time);
+    flow.finish_frame(before, typing, step, now);
     request
 }
 
@@ -342,13 +334,6 @@ fn nudge_button(
         .clicked()
         .then_some(moved)
         .flatten()
-}
-
-/// A step back or forward through the changes made so far.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Step {
-    Undo,
-    Redo,
 }
 
 /// The Undo and Redo buttons. They sit with the tools that change a

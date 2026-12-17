@@ -556,14 +556,18 @@ impl CopyFlow {
             Finished::Planned(Err(reason)) => self.stage = Stage::Done(Err(reason)),
             Finished::Copied(_, Ok(report)) => self.stage = Stage::Done(Ok(report)),
             // EVE is running, or might be: nothing was touched and the plan
-            // still stands, so the user can deal with it and try again.
+            // still stands, so the user can deal with it and try again. The
+            // "I have closed every EVE client" tick vouched for that one
+            // attempt only, so the next one has to be vouched for again.
             Finished::Copied(plan, Err(error @ ExecuteError::EveRunning)) => {
                 self.refusal = Some(error.to_string());
+                self.eve_closed_confirmed = false;
                 self.stage = Stage::Reviewing(plan);
             }
             Finished::Copied(plan, Err(error @ ExecuteError::EveUnknown)) => {
                 self.refusal = Some(error.to_string());
                 self.needs_eve_confirmation = true;
+                self.eve_closed_confirmed = false;
                 self.stage = Stage::Reviewing(plan);
             }
             Finished::Copied(_, Err(error)) => self.stage = Stage::Done(Err(error.to_string())),

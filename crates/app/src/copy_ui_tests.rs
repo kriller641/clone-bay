@@ -332,6 +332,39 @@ fn when_eve_cannot_be_checked_the_user_must_confirm_it_is_closed() {
 }
 
 #[test]
+fn the_eve_closed_tick_is_cleared_when_the_copy_it_was_given_for_is_refused() {
+    let dir = profile();
+    let eve = Arc::new(std::sync::Mutex::new(EveStatus::Unknown));
+    let status = Arc::clone(&eve);
+    let services = Services {
+        eve_status: Arc::new(move || *status.lock().unwrap()),
+        ..Services::for_tests()
+    };
+    let mut ui = harness_with(dir.path(), services);
+    click(&mut ui, "1");
+    click(&mut ui, "Copy to other files");
+    click(&mut ui, "2");
+    check_files(&mut ui);
+    copy_now(&mut ui);
+    click(&mut ui, "I have closed every EVE client");
+    assert!(flow(&ui).can_copy());
+
+    // By the time the copy runs, EVE has been started.
+    *eve.lock().unwrap() = EveStatus::Running;
+    copy_now(&mut ui);
+    assert!(stage_is(&ui, |stage| matches!(stage, Stage::Reviewing(_))));
+    assert_eq!(contents(dir.path(), "core_user_2.dat"), (2, 2));
+
+    // The tick doesn't carry over: once the check fails again, the user has
+    // to vouch afresh.
+    assert!(!flow(&ui).eve_closed_confirmed);
+    assert!(!flow(&ui).can_copy());
+    *eve.lock().unwrap() = EveStatus::Unknown;
+    click(&mut ui, "Copy now");
+    assert_eq!(contents(dir.path(), "core_user_2.dat"), (2, 2));
+}
+
+#[test]
 fn back_and_cancel_change_nothing() {
     let dir = profile();
     let before = fs::read(dir.path().join("core_user_2.dat")).unwrap();

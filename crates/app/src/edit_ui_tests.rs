@@ -520,11 +520,6 @@ fn a_damaged_file_cannot_be_edited() {
     assert!(ui.state().state.edit().is_none());
 }
 
-// The three tests of the "Always show bracket text" tick box were removed
-// with the tick box itself. The code
-// that reads and writes the option is still in `core::prefs`, with its own
-// tests.
-
 #[test]
 fn each_kind_of_setting_gets_its_own_control() {
     let dir = profile();

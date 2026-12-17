@@ -2,7 +2,7 @@
 //!
 //! The UI never touches a settings file directly. The only code that writes
 //! one is in [`safe_write`]. Its callers are [`copy`], [`edit`] (which
-//! [`formations`] and [`tab_order`] save through) and [`prefs`], and every
+//! [`formations`] and [`tab_order`] save through) and [`restore`], and every
 //! write goes through a [`safe_write::BackupSession`].
 
 #![forbid(unsafe_code)]
@@ -24,7 +24,6 @@ pub mod inspect;
 pub mod install;
 pub mod names;
 pub mod platform;
-pub mod prefs;
 pub mod protect;
 pub mod restore;
 pub mod safe_write;

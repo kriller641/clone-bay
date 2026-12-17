@@ -383,6 +383,32 @@ fn when_eve_cannot_be_checked_the_user_has_to_vouch_for_it() {
     );
 }
 
+// The edit, formation, tab and restore screens share `Saving`, so this
+// covers all four.
+#[test]
+fn the_eve_closed_tick_is_cleared_when_the_save_it_was_given_for_is_refused() {
+    let dir = profile();
+    let path = dir.path().join("core_user_1.dat");
+    let mut ui = tab_screen(dir.path(), EveStatus::Unknown, "1", "Order overview tabs");
+    click_nth(&mut ui, "Down", 0);
+    save(&mut ui);
+    click(&mut ui, "I have closed every EVE client");
+    assert!(flow(&ui).can_save());
+
+    // Something else changes the file, so this save is refused for another
+    // reason than EVE.
+    let mut bytes = fs::read(&path).unwrap();
+    bytes.push(0);
+    fs::write(&path, bytes).unwrap();
+    save(&mut ui);
+    assert!(flow(&ui).problem.is_some());
+
+    // The tick doesn't carry over to the next attempt.
+    assert!(!flow(&ui).saving.eve_closed_confirmed);
+    assert!(flow(&ui).saving.needs_eve_confirmation);
+    assert!(!flow(&ui).can_save());
+}
+
 #[test]
 fn a_file_that_cannot_be_read_shows_why_and_offers_nothing_to_change() {
     let dir = profile();

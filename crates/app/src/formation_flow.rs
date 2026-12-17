@@ -336,6 +336,22 @@ impl FormationFlow {
         self.redo_stack.clear();
     }
 
+    /// Ends one frame of the editor: whatever the frame changed (the
+    /// formations were `before` when it began) becomes one step that Undo can
+    /// take back, and then Undo or Redo is carried out if it was pressed. In
+    /// that order, so that undoing isn't itself recorded as a change.
+    /// `typing` and `now` are as for [`record_change`](Self::record_change).
+    pub fn finish_frame(&mut self, before: Formations, typing: bool, step: Option<Step>, now: f64) {
+        if self.formations != before {
+            self.record_change(before, typing, now);
+        }
+        match step {
+            Some(Step::Undo) => self.undo(),
+            Some(Step::Redo) => self.redo(),
+            None => {}
+        }
+    }
+
     /// The probe picked out in formation `id`, by its place in the table.
     /// A probe picked in another formation, or one that has since been
     /// removed, isn't picked.
@@ -507,6 +523,13 @@ pub fn parse_km(text: &str) -> Option<f64> {
 
 /// Reads a distance from the centre typed by the user: kilometres, written
 /// like a position, from a metre up to as far as a probe can be placed.
+/// A step back or forward through the changes made so far.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    Undo,
+    Redo,
+}
+
 /// Nothing nearer is taken, because a probe moved onto the centre would lose
 /// the direction it lies in (and "0" is on the way to typing "0.5").
 pub fn parse_distance_km(text: &str) -> Option<f64> {
