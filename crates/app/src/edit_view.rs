@@ -127,7 +127,7 @@ fn setting_row(ui: &mut egui::Ui, row: &mut Row, names: &NameBook) -> Option<(u6
     if let Content::Distances(entries) = draft {
         let extras = DistanceExtras {
             add_input: &mut row.add_input,
-            add_note: row.add_note.as_deref(),
+            add_note: &mut row.add_note,
             confirm_clear: &mut row.confirm_clear,
         };
         let limits = match kind {
@@ -503,7 +503,7 @@ struct DistanceExtras<'a> {
     /// The ship name being typed into "Add ship".
     add_input: &'a mut String,
     /// What happened to the last "Add ship", when it didn't simply work.
-    add_note: Option<&'a str>,
+    add_note: &'a mut Option<String>,
     /// Whether "Clear all" is waiting for a yes or no.
     confirm_clear: &'a mut bool,
 }
@@ -579,11 +579,16 @@ fn distances(
     ui.indent(label, |ui| {
         ui.horizontal(|ui| {
             ui.label("Add ship");
-            ui.add(
+            let typed = ui.add(
                 egui::TextEdit::singleline(extras.add_input)
                     .hint_text("Type part of its name")
                     .desired_width(200.0),
             );
+            // The note was about the last ship picked; once something else
+            // is typed it no longer applies.
+            if typed.changed() {
+                *extras.add_note = None;
+            }
             // Beside the box, not a hover tooltip: a tooltip would cover the
             // ships offered just below it.
             ui.weak("Pick a ship below to add it at 500 m, then change the distance");
@@ -601,7 +606,7 @@ fn distances(
         } else if !extras.add_input.trim().is_empty() {
             ui.weak("No ship or structure has that in its name.");
         }
-        if let Some(note) = extras.add_note {
+        if let Some(note) = extras.add_note.as_deref() {
             ui.colored_label(theme::PROBLEM, note);
         }
         ui.add_space(4.0);

@@ -4,7 +4,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
 use std::thread;
 
-use clone_bay_core::install::{staged_path, swap_in, undo_swap};
+use clone_bay_core::install::{old_path, staged_path, swap_in, undo_swap, InstallError};
 use clone_bay_core::update::{check, download, Offer};
 use clone_bay_core::update_prefs::UpdatePrefs;
 
@@ -22,16 +22,24 @@ pub enum Notice {
     Downloading(String),
     /// It is downloaded and checked; the app has to restart to use it.
     Ready(String),
-    /// It couldn't be installed. Nothing was changed.
+    /// It couldn't be installed. The text says whether anything changed.
     Failed(String),
 }
 
 enum Stage {
     Quiet,
     Offered(Offer),
-    Downloading { offer: Offer, received: u64 },
+    Downloading {
+        offer: Offer,
+        received: u64,
+    },
     Ready(Offer),
-    Failed(String),
+    /// Why it failed, and whether the running exe is still in place as it
+    /// was (false only when putting it back failed too).
+    Failed {
+        why: String,
+        unchanged: bool,
+    },
 }
 
 enum Event {
@@ -190,7 +198,12 @@ impl UpdateFlow {
                             self.stage = Stage::Ready(offer.clone());
                             became_ready = true;
                         }
-                        Err(why) => self.stage = Stage::Failed(why),
+                        Err(why) => {
+                            self.stage = Stage::Failed {
+                                why,
+                                unchanged: true,
+                            }
+                        }
                     }
                 }
             }
@@ -199,23 +212,39 @@ impl UpdateFlow {
 
     /// Puts the downloaded version in place of the running one and starts
     /// it. Returns whether it started, in which case this window must
-    /// close. On any failure the running exe is back as it was.
+    /// close. On a failure the running exe is put back as it was, and if
+    /// that fails too the notice says so instead of "unchanged".
     pub fn install(&mut self) -> bool {
         let Stage::Ready(_) = &self.stage else {
             return false;
         };
         let exe = &self.updater.exe;
-        let installed = swap_in(exe, &staged_path(exe))
-            .map_err(|error| error.to_string())
-            .and_then(|()| {
-                (self.updater.start)(exe, &self.updater.running.to_string()).inspect_err(|_| {
-                    let _ = undo_swap(exe);
-                })
-            });
+        let installed = match swap_in(exe, &staged_path(exe)) {
+            // `swap_in` puts the old exe back itself; if the app's name now
+            // holds nothing, that failed too.
+            Err(error @ InstallError::Replace(_)) if !exe.exists() => {
+                Err((error.to_string(), false))
+            }
+            Err(error) => Err((error.to_string(), true)),
+            Ok(()) => match (self.updater.start)(exe, &self.updater.running.to_string()) {
+                Ok(()) => Ok(()),
+                Err(why) => match undo_swap(exe) {
+                    Ok(()) => Err((why, true)),
+                    Err(undo) => Err((
+                        format!(
+                            "{why}; putting the old version back also failed ({undo}), so the \
+                             new version is in place and the old one is at {}",
+                            old_path(exe).display()
+                        ),
+                        false,
+                    )),
+                },
+            },
+        };
         match installed {
             Ok(()) => true,
-            Err(why) => {
-                self.stage = Stage::Failed(why);
+            Err((why, unchanged)) => {
+                self.stage = Stage::Failed { why, unchanged };
                 false
             }
         }
@@ -224,13 +253,16 @@ impl UpdateFlow {
     /// Opens the page the newest version is downloaded from.
     pub fn open_page(&mut self) {
         if let Err(why) = (self.updater.open_page)() {
-            self.stage = Stage::Failed(why);
+            self.stage = Stage::Failed {
+                why,
+                unchanged: true,
+            };
         }
     }
 
     /// The user has read a failure or the "updated" message.
     pub fn dismiss(&mut self) {
-        if matches!(self.stage, Stage::Failed(_)) {
+        if matches!(self.stage, Stage::Failed { .. }) {
             self.stage = Stage::Quiet;
         } else {
             self.updated_from = None;
@@ -252,9 +284,16 @@ impl UpdateFlow {
                 "Clone Bay {} is ready.",
                 offer.version
             ))),
-            Stage::Failed(why) => Some(Notice::Failed(format!(
+            Stage::Failed {
+                why,
+                unchanged: true,
+            } => Some(Notice::Failed(format!(
                 "Couldn't update: {why}. Clone Bay is unchanged."
             ))),
+            Stage::Failed {
+                why,
+                unchanged: false,
+            } => Some(Notice::Failed(format!("Couldn't update: {why}."))),
             Stage::Quiet => self
                 .updated_from
                 .as_ref()
@@ -432,6 +471,43 @@ mod tests {
         assert_eq!(fs::read(&exe).unwrap(), b"old");
         assert!(!old_path(&exe).exists());
         assert!(matches!(flow.notice(), Some(Notice::Failed(_))));
+    }
+
+    #[test]
+    fn when_the_old_version_cannot_be_put_back_it_does_not_claim_nothing_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut updater, _, _) = fake_updater(dir.path(), "0.1.5");
+        // The new version won't start, and the old one has gone by the time
+        // it is to be put back.
+        updater.start = Arc::new(|exe, _| {
+            fs::remove_file(old_path(exe)).unwrap();
+            Err("it won't start".to_owned())
+        });
+        let exe = updater.exe.clone();
+        let mut flow = UpdateFlow::new(updater, quiet(), None);
+        wait(&mut flow, offered);
+        flow.start_update();
+        wait(&mut flow, |flow| {
+            matches!(flow.notice(), Some(Notice::Ready(_)))
+        });
+        assert!(!flow.install());
+        let Some(Notice::Failed(text)) = flow.notice() else {
+            panic!("{:?}", flow.notice());
+        };
+        assert!(
+            text.starts_with(
+                "Couldn't update: it won't start; putting the old version back also failed ("
+            ),
+            "{text}"
+        );
+        assert!(
+            text.ends_with(&format!(
+                "so the new version is in place and the old one is at {}.",
+                old_path(&exe).display()
+            )),
+            "{text}"
+        );
+        assert!(!text.contains("unchanged"), "{text}");
     }
 
     #[test]

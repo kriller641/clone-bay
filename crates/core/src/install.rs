@@ -46,12 +46,28 @@ pub fn old_path(exe: &Path) -> PathBuf {
 /// Puts `staged` in place of `exe`, keeping the old exe at [`old_path`].
 /// If the new one can't be put in place the old one is put back.
 pub fn swap_in(exe: &Path, staged: &Path) -> Result<(), InstallError> {
+    swap_in_with(exe, staged, |from, to| fs::rename(from, to))
+}
+
+/// [`swap_in`], renaming with `rename`, so tests can make a rename fail.
+fn swap_in_with(
+    exe: &Path,
+    staged: &Path,
+    rename: impl Fn(&Path, &Path) -> std::io::Result<()>,
+) -> Result<(), InstallError> {
     let replace = |error: std::io::Error| InstallError::Replace(error.to_string());
     let old = old_path(exe);
-    fs::rename(exe, &old).map_err(replace)?;
-    if let Err(error) = fs::rename(staged, exe) {
-        let _ = fs::rename(&old, exe);
-        return Err(replace(error));
+    rename(exe, &old).map_err(replace)?;
+    if let Err(error) = rename(staged, exe) {
+        // If the old exe can't be put back either, the app's own name now
+        // holds nothing, so say where the old one is.
+        return Err(match rename(&old, exe) {
+            Ok(()) => replace(error),
+            Err(undo) => InstallError::Replace(format!(
+                "{error}; putting the old version back also failed ({undo}), it is at {}",
+                old.display()
+            )),
+        });
     }
     Ok(())
 }
@@ -191,6 +207,33 @@ mod tests {
         ));
         assert_eq!(fs::read(&exe).unwrap(), b"old");
         assert!(!old_path(&exe).exists());
+    }
+
+    #[test]
+    fn a_swap_that_cannot_put_the_old_exe_back_says_where_it_is() {
+        let (_dir, exe, staged) = installed();
+        let calls = std::cell::Cell::new(0);
+        // The first rename (setting the old exe aside) works; the next two
+        // fail.
+        let rename = |from: &Path, to: &Path| {
+            calls.set(calls.get() + 1);
+            if calls.get() == 1 {
+                fs::rename(from, to)
+            } else {
+                Err(std::io::Error::other("locked"))
+            }
+        };
+        let Err(InstallError::Replace(reason)) = swap_in_with(&exe, &staged, rename) else {
+            panic!("the swap should fail");
+        };
+        assert_eq!(
+            reason,
+            format!(
+                "locked; putting the old version back also failed (locked), it is at {}",
+                old_path(&exe).display()
+            )
+        );
+        assert_eq!(fs::read(old_path(&exe)).unwrap(), b"old");
     }
 
     #[test]

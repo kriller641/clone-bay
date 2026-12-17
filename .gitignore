@@ -1,9 +1,13 @@
 /target/
 mutants.out*/
+# The diff the scoped mutation-test run reads (see CLAUDE.md).
+/d.diff
 
 # Real EVE settings files for local tests. They hold character and channel
 # IDs and must never be committed.
 /fixtures/
+# And anywhere else they might be dropped by mistake.
+*.dat
 
 __pycache__/
 *.pyc

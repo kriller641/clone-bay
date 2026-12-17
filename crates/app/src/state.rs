@@ -117,6 +117,9 @@ pub struct State {
     pub names: NameBook,
     /// Why names couldn't be looked up or saved, if they couldn't.
     pub names_problem: Option<String>,
+    /// Why the saved names couldn't be read at start, if they couldn't.
+    /// Kept apart so a later lookup doesn't hide it.
+    names_file_problem: Option<String>,
     names_task: Option<Receiver<Lookup>>,
     /// The account label being typed, kept as typed so spaces aren't
     /// trimmed away mid-word.
@@ -140,7 +143,7 @@ impl State {
     }
 
     pub fn with_services(folder: Option<PathBuf>, wake: Wake, services: Services) -> Self {
-        let (names, names_problem) = match &services.names_file {
+        let (names, names_file_problem) = match &services.names_file {
             Some(file) => match NameBook::load(file) {
                 Ok(names) => (names, None),
                 Err(error) => (
@@ -162,7 +165,8 @@ impl State {
             close_window: false,
             types_task: None,
             names,
-            names_problem,
+            names_problem: None,
+            names_file_problem,
             names_task: None,
             label_draft: None,
             folder_input: String::new(),
@@ -389,7 +393,9 @@ impl State {
         if self.names_task.is_some() {
             Some("Looking up character names…".to_owned())
         } else {
-            self.names_problem.clone()
+            self.names_file_problem
+                .clone()
+                .or_else(|| self.names_problem.clone())
         }
     }
 

@@ -195,11 +195,17 @@ fn the_copy_screens_show_names() {
 fn a_saved_names_file_that_cannot_be_read_is_reported_not_fatal() {
     let dir = profile();
     let data = tempfile::tempdir().unwrap();
-    // A folder where the file should be.
-    let ui = open(dir.path(), &FakeNames::offline(), Some(data.path()));
-    assert!(ui.state().state.rows.len() == 4);
+    // A folder where the file should be. The name service knows everyone,
+    // so the lookup that follows succeeds and must not hide the problem.
+    let names = FakeNames::knowing(&[(101, "Ann Able"), (102, "bob Baker")]);
+    let mut ui = open(dir.path(), &names, Some(data.path()));
+    assert_eq!(ui.state().state.rows.len(), 4);
+    wait_until(&mut ui, |app| {
+        app.state.names_note().as_deref() != Some("Looking up character names…")
+    });
+    ui.get_by_label("Ann Able");
     let note = ui.state().state.names_note().unwrap();
-    assert!(note.starts_with("Couldn't re"), "{note}");
+    assert!(note.starts_with("Couldn't read the saved names"), "{note}");
 }
 
 #[test]

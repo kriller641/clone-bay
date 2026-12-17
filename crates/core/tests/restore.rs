@@ -303,6 +303,33 @@ fn a_backup_that_has_gone_is_reported() {
 }
 
 #[test]
+fn a_backup_of_another_file_is_never_restored() {
+    let (dir, file) = profile(&settings(0));
+    let other = dir
+        .path()
+        .join("clone-bay-backups/20261001-100000/core_user_2.dat");
+    fs::create_dir_all(other.parent().unwrap()).unwrap();
+    fs::write(&other, settings(1)).unwrap();
+    let backup = Backup {
+        path: other,
+        taken: None,
+        size: settings(1).len() as u64,
+    };
+    let error = refused(
+        &file,
+        Fingerprint::of(&settings(0)),
+        &backup,
+        EveStatus::NotRunning,
+        false,
+    );
+    assert!(
+        matches!(&error, RestoreError::BackupUnusable(reason)
+            if reason == "it is a backup of core_user_2.dat, not of core_user_1.dat"),
+        "{error:?}"
+    );
+}
+
+#[test]
 fn a_damaged_backup_is_never_restored() {
     let (dir, file) = profile(&settings(0));
     let mut damaged = settings(1);

@@ -818,6 +818,21 @@ fn a_ship_already_in_the_list_is_not_added_twice() {
 }
 
 #[test]
+fn the_already_in_the_list_note_goes_once_something_else_is_typed() {
+    let dir = profile();
+    let mut ui = edit_screen(dir.path(), EveStatus::NotRunning, "2");
+    let (index, _) = orbit_row(&ui);
+    flow_mut(&mut ui).rows[index].add_input = "Rav".to_owned();
+    flow_mut(&mut ui).add_type(index, 638, "Raven");
+    settle(&mut ui);
+    ui.get_by_label("Raven is already in the list.");
+
+    type_into(&mut ui, "Rav", "Drake");
+    assert_eq!(orbit_row(&ui).1.add_note, None);
+    assert!(!shows(&ui, "Raven is already in the list."));
+}
+
+#[test]
 fn typing_something_no_ship_is_called_says_so() {
     let dir = profile();
     let mut ui = edit_screen(dir.path(), EveStatus::NotRunning, "2");

@@ -111,7 +111,6 @@ pub fn list_backups(file: &Path) -> Vec<Backup> {
     backups.into_iter().map(|(_, backup)| backup).collect()
 }
 
-/// The folders directly inside `folder`, by name.
 /// The folder inside a profile folder that every backup goes in now.
 pub fn backups_folder(profile: &Path) -> PathBuf {
     profile.join(BACKUP_ROOTS[0])
@@ -164,9 +163,10 @@ fn parse_stamp(name: &str) -> (Option<NaiveDateTime>, u32) {
 /// Replaces `file` with the contents of `backup`.
 ///
 /// `opened_as` is what the file held when the user chose to restore it; if
-/// it holds anything else now, nothing is done. The backup must still be
-/// the size it was listed at and be a sound settings file. What the file
-/// holds now is backed up first. Returns the folder that backup is in.
+/// it holds anything else now, nothing is done. The backup must be a backup
+/// of this file (the same file name), still be the size it was listed at and
+/// be a sound settings file. What the file holds now is backed up first.
+/// Returns the folder that backup is in.
 pub fn restore(
     file: &Path,
     opened_as: Fingerprint,
@@ -179,6 +179,15 @@ pub fn restore(
         EveStatus::Running => return Err(RestoreError::EveRunning),
         EveStatus::Unknown if !user_confirmed_eve_closed => return Err(RestoreError::EveUnknown),
         EveStatus::Unknown | EveStatus::NotRunning => {}
+    }
+    // A backup of another character or account would decode just as well,
+    // so only its name can tell. Names on Windows ignore case.
+    if !file_name(&backup.path).eq_ignore_ascii_case(&file_name(file)) {
+        return Err(RestoreError::BackupUnusable(format!(
+            "it is a backup of {}, not of {}",
+            file_name(&backup.path),
+            file_name(file)
+        )));
     }
     let current =
         read_settings_bytes(file).map_err(|error| WriteError::CannotRead(error.to_string()))?;
