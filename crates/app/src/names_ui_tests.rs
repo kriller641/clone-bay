@@ -5,6 +5,7 @@ use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 
+use eframe::egui;
 use egui_kittest::kittest::Queryable;
 
 use crate::app::test_support::{click, harness_with, settle, shows, wait_until, Ui};
@@ -145,6 +146,81 @@ fn an_account_can_be_given_a_label_which_is_saved() {
     drop(ui);
     let ui = open(dir.path(), &FakeNames::offline(), Some(&file));
     ui.get_by_label("Main account");
+}
+
+/// The ID of account `id`'s label box.
+fn label_box(id: u64) -> egui::Id {
+    egui::Id::new(("account label", id))
+}
+
+/// Puts the keyboard in account `id`'s label box and types `text` one
+/// letter a frame, as a person would.
+fn type_label(ui: &mut Ui, id: u64, text: &str) {
+    ui.ctx
+        .memory_mut(|memory| memory.request_focus(label_box(id)));
+    ui.step();
+    for letter in text.chars() {
+        ui.event(egui::Event::Text(letter.to_string()));
+        ui.step();
+        assert!(
+            ui.ctx.memory(|memory| memory.has_focus(label_box(id))),
+            "the box lost the keyboard after {letter:?}"
+        );
+    }
+}
+
+fn saved_label(file: &Path, id: u64) -> Option<String> {
+    clone_bay_core::names::NameBook::load(file)
+        .unwrap()
+        .account_label(id)
+        .map(str::to_owned)
+}
+
+#[test]
+fn a_label_is_typed_letter_by_letter_and_saved_when_finished_with_enter() {
+    let dir = profile();
+    let data = tempfile::tempdir().unwrap();
+    let file = data.path().join("names.tsv");
+    let mut ui = open(dir.path(), &known(), Some(&file));
+    click(&mut ui, "5");
+    type_label(&mut ui, 5, "Main");
+    // Nothing is saved while typing.
+    assert_eq!(saved_label(&file, 5), None);
+    ui.key_press(egui::Key::Enter);
+    settle(&mut ui);
+    assert_eq!(saved_label(&file, 5).as_deref(), Some("Main"));
+    assert_eq!(ui.query_all_by_label("Main").count(), 2);
+}
+
+#[test]
+fn a_label_is_saved_when_another_file_is_picked_and_esc_cancels() {
+    let dir = profile();
+    let data = tempfile::tempdir().unwrap();
+    let file = data.path().join("names.tsv");
+    let mut ui = open(dir.path(), &known(), Some(&file));
+    click(&mut ui, "5");
+    type_label(&mut ui, 5, "Alt");
+    click(&mut ui, "101");
+    assert_eq!(saved_label(&file, 5).as_deref(), Some("Alt"));
+
+    click(&mut ui, "Alt");
+    type_label(&mut ui, 5, "ered");
+    ui.key_press(egui::Key::Escape);
+    settle(&mut ui);
+    assert_eq!(saved_label(&file, 5).as_deref(), Some("Alt"));
+    assert_eq!(ui.state_mut().state.label_draft(5), "Alt");
+}
+
+#[test]
+fn a_label_still_being_typed_is_saved_when_the_window_closes() {
+    let dir = profile();
+    let data = tempfile::tempdir().unwrap();
+    let file = data.path().join("names.tsv");
+    let mut ui = open(dir.path(), &known(), Some(&file));
+    click(&mut ui, "5");
+    type_label(&mut ui, 5, "Trader");
+    assert!(ui.state_mut().state.window_close_requested());
+    assert_eq!(saved_label(&file, 5).as_deref(), Some("Trader"));
 }
 
 #[test]

@@ -589,6 +589,9 @@ impl State {
     /// user is asked first, as when leaving a screen. A copy screen's
     /// choice of what to copy is remembered, as on leaving the screen.
     pub fn window_close_requested(&mut self) -> bool {
+        // A label still being typed is kept, whether or not the window
+        // closes now.
+        self.commit_label_draft();
         if self.close_window {
             return true;
         }

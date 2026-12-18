@@ -101,9 +101,14 @@ impl State {
     }
 
     /// The label being typed for account `id`, starting from the saved one.
+    /// It is only saved when the user finishes with the box (see
+    /// [`finish_label_draft`](Self::finish_label_draft)). A draft for
+    /// another account that was never finished, because the selection moved
+    /// on first, is saved before this one starts.
     pub fn label_draft(&mut self, id: u64) -> &mut String {
         let stale = !matches!(&self.label_draft, Some((draft_id, _)) if *draft_id == id);
         if stale {
+            self.commit_label_draft();
             let saved = self.names.account_label(id).unwrap_or_default().to_owned();
             self.label_draft = Some((id, saved));
         }
@@ -113,11 +118,26 @@ impl State {
             .1
     }
 
-    /// Saves the label being typed.
+    /// Saves the label being typed, if it says something other than the
+    /// saved one.
     pub fn commit_label_draft(&mut self) {
         if let Some((id, label)) = &self.label_draft {
+            if self.names.account_label(*id).unwrap_or_default() == label.trim() {
+                return;
+            }
             self.names.set_account_label(*id, label);
             self.save_names();
+        }
+    }
+
+    /// The user has left the label box: by Enter or clicking elsewhere,
+    /// which saves what was typed, or by Esc (`cancelled`), which puts the
+    /// saved label back.
+    pub fn finish_label_draft(&mut self, cancelled: bool) {
+        if cancelled {
+            self.label_draft = None;
+        } else {
+            self.commit_label_draft();
         }
     }
 

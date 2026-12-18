@@ -289,11 +289,16 @@ impl App {
             // Account IDs can't be looked up, so the user names them.
             ui.horizontal(|ui| {
                 ui.label("Label");
+                // A fixed ID: the heading above gains a line once there is
+                // a label, which would otherwise move the box to a new ID
+                // and take the keyboard away mid-word.
                 let edit = egui::TextEdit::singleline(self.state.label_draft(id))
+                    .id(egui::Id::new(("account label", id)))
                     .hint_text("A name for this account")
                     .desired_width(180.0);
-                if ui.add(edit).changed() {
-                    self.state.commit_label_draft();
+                if ui.add(edit).lost_focus() {
+                    let cancelled = ui.input(|input| input.key_pressed(egui::Key::Escape));
+                    self.state.finish_label_draft(cancelled);
                 }
             });
             ui.add_space(6.0);
