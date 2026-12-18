@@ -10,9 +10,10 @@ use clone_bay_core::formations::{
 };
 use clone_bay_core::safe_write::Fingerprint;
 
+use crate::list_model::{counted, format_decimal};
 use crate::saving::Saving;
 use crate::services::Services;
-use crate::state::Wake;
+use crate::services::Wake;
 use crate::viewer::Camera;
 
 /// How many steps back Undo can go.
@@ -44,14 +45,6 @@ impl Default for Tools {
 }
 
 /// "1 formation" or "3 formations".
-fn counted(count: usize) -> String {
-    if count == 1 {
-        "1 formation".to_owned()
-    } else {
-        format!("{count} formations")
-    }
-}
-
 pub struct FormationFlow {
     pub entry: SettingsFileEntry,
     /// The account's label, when it has one.
@@ -238,7 +231,7 @@ impl FormationFlow {
             Ok(()) => {
                 self.share_note = Some(format!(
                     "Copied {} to the clipboard",
-                    counted(formations.len())
+                    counted(formations.len(), "formation", "formations")
                 ));
             }
             Err(error) => self.problem = Some(format!("nothing was copied: {error}")),
@@ -275,7 +268,7 @@ impl FormationFlow {
         self.current = first.or(self.current);
         self.share_note = Some(format!(
             "Added {} from the clipboard. Press \"Save changes\" to keep them",
-            counted(shared.len())
+            counted(shared.len(), "formation", "formations")
         ));
     }
 
@@ -477,7 +470,7 @@ pub fn type_coordinate(coordinate: &mut f64, km: f64) -> bool {
 /// rounding of the shown value never nudges it. Returns whether the probe
 /// moved, which counts as typing for Undo.
 pub fn type_distance(probe: &mut Probe, km: f64, shown: &str) -> bool {
-    format_km(km) != shown && probe.set_distance(km * KM)
+    format_decimal(km) != shown && probe.set_distance(km * KM)
 }
 
 /// How far one click of an arrow beside a coordinate moves the probe.
@@ -488,12 +481,6 @@ pub const NUDGE: f64 = 50.0 * KM;
 pub fn nudged(coordinate: f64, step: f64) -> Option<f64> {
     let moved = coordinate + step;
     (moved.abs() <= MAX_OFFSET).then_some(moved)
-}
-
-/// A plain number as shown in a box: up to three decimal places, without
-/// trailing zeros.
-pub fn format_number(number: f64) -> String {
-    format_km(number)
 }
 
 /// Reads a factor to scale a formation by: a number from 0.01 to 100, with
@@ -528,17 +515,6 @@ fn plain_number(text: &str) -> Option<f64> {
         return None;
     }
     text.parse().ok().filter(|number: &f64| number.is_finite())
-}
-
-/// A position in kilometres as shown in its box: up to three decimal places,
-/// without trailing zeros.
-pub fn format_km(km: f64) -> String {
-    let text = format!("{km:.3}");
-    let text = text.trim_end_matches('0').trim_end_matches('.');
-    match text {
-        "-0" | "" => "0".to_owned(),
-        other => other.to_owned(),
-    }
 }
 
 /// Reads a position typed by the user: a number of kilometres, which may be
@@ -616,7 +592,7 @@ mod tests {
     #[test]
     fn a_typed_distance_moves_the_probe_only_when_it_differs_from_what_was_shown() {
         let mut probe = Probe::at_km(3.0, 4.0, 0.0, 1.0);
-        let shown = format_km(probe.distance() / KM);
+        let shown = format_decimal(probe.distance() / KM);
         assert!(!type_distance(&mut probe, 5.0, &shown));
         assert_eq!(probe, Probe::at_km(3.0, 4.0, 0.0, 1.0));
         assert!(type_distance(&mut probe, 10.0, &shown));
@@ -680,13 +656,13 @@ mod tests {
 
     #[test]
     fn positions_are_shown_and_read_in_kilometres() {
-        assert_eq!(format_km(0.0), "0");
-        assert_eq!(format_km(-0.0), "0");
-        assert_eq!(format_km(200.0), "200");
-        assert_eq!(format_km(-5600.0), "-5600");
-        assert_eq!(format_km(0.5), "0.5");
-        assert_eq!(format_km(12.3456), "12.346");
-        assert_eq!(format_km(-0.0001), "0");
+        assert_eq!(format_decimal(0.0), "0");
+        assert_eq!(format_decimal(-0.0), "0");
+        assert_eq!(format_decimal(200.0), "200");
+        assert_eq!(format_decimal(-5600.0), "-5600");
+        assert_eq!(format_decimal(0.5), "0.5");
+        assert_eq!(format_decimal(12.3456), "12.346");
+        assert_eq!(format_decimal(-0.0001), "0");
 
         assert_eq!(parse_km("200"), Some(200.0));
         assert_eq!(parse_km(" -5 600 km "), Some(-5600.0));
@@ -703,8 +679,8 @@ mod tests {
 
     #[test]
     fn numbers_are_shown_plainly() {
-        assert_eq!(format_number(1.5), "1.5");
-        assert_eq!(format_number(90.0), "90");
-        assert_eq!(format_number(-22.5), "-22.5");
+        assert_eq!(format_decimal(1.5), "1.5");
+        assert_eq!(format_decimal(90.0), "90");
+        assert_eq!(format_decimal(-22.5), "-22.5");
     }
 }

@@ -9,7 +9,7 @@ use clone_bay_core::safe_write::Fingerprint;
 use crate::list_model::format_size;
 use crate::saving::Saving;
 use crate::services::Services;
-use crate::state::Wake;
+use crate::services::Wake;
 
 pub struct RestoreFlow {
     pub entry: SettingsFileEntry,

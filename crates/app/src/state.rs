@@ -16,15 +16,13 @@ use crate::background::{poll, Polled};
 use crate::copy_flow::{CopyFlow, Stage};
 use crate::edit_flow::EditFlow;
 use crate::formation_flow::FormationFlow;
+use crate::list_model::capitalise;
 use crate::list_model::{display_name, tabs_button_label, KindFilter, Row, Sort, Status};
 use crate::loader::Loader;
 use crate::restore_flow::RestoreFlow;
-use crate::services::Services;
+use crate::services::{Services, Wake};
 use crate::tab_flow::TabFlow;
 use crate::update_flow::UpdateFlow;
-
-/// Called from background threads to ask the window to redraw.
-pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
 /// Shown when a name lookup stopped without reporting back.
 const NAMES_LOST: &str = "Looking up character names stopped unexpectedly. Restart Clone Bay to \
@@ -1003,14 +1001,6 @@ impl State {
     pub fn selected_row(&self) -> Option<&Row> {
         let selected = self.selected_file.as_ref()?;
         self.rows.iter().find(|row| &row.entry.path == selected)
-    }
-}
-
-pub fn capitalise(text: &str) -> String {
-    let mut chars = text.chars();
-    match chars.next() {
-        Some(first) => first.to_uppercase().chain(chars).collect(),
-        None => String::new(),
     }
 }
 

@@ -204,6 +204,16 @@ pub fn kind_label(kind: FileKind) -> &'static str {
     }
 }
 
+/// A screen's heading: what it does, then whose file it is, as in
+/// "Restore Ann Able (character 101)" or "Restore character 101".
+pub fn screen_title(what: &str, entry: &SettingsFileEntry, name: Option<&str>) -> String {
+    let kind = kind_label(entry.kind).to_lowercase();
+    match name {
+        Some(name) => format!("{what} {name} ({kind} {})", entry.id),
+        None => format!("{what} {kind} {}", entry.id),
+    }
+}
+
 /// A count with the right form of its noun: "1 file", "2 files".
 pub fn counted(count: usize, singular: &str, plural: &str) -> String {
     format!("{count} {}", if count == 1 { singular } else { plural })
@@ -231,9 +241,24 @@ pub fn format_size(bytes: u64) -> String {
     } else if bytes < MB {
         format!("{} KB", bytes.div_ceil(KB))
     } else {
-        // One decimal place, rounded down.
-        let tenths = bytes / (MB / 10);
-        format!("{}.{} MB", tenths / 10, tenths % 10)
+        megabytes(bytes)
+    }
+}
+
+/// A size in megabytes with one decimal place, rounded down.
+pub fn megabytes(bytes: u64) -> String {
+    let tenths = bytes / (1024 * 1024 / 10);
+    format!("{}.{} MB", tenths / 10, tenths % 10)
+}
+
+/// A number as shown in a box the user types into: up to three decimal
+/// places, without trailing zeros.
+pub fn format_decimal(x: f64) -> String {
+    let text = format!("{x:.3}");
+    let text = text.trim_end_matches('0').trim_end_matches('.');
+    match text {
+        "-0" | "" => "0".to_owned(),
+        other => other.to_owned(),
     }
 }
 
@@ -278,6 +303,14 @@ pub fn tally(rows: &[Row]) -> String {
         text.push_str(&format!(", {unreadable} can't be used"));
     }
     text
+}
+
+pub fn capitalise(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
 }
 
 #[cfg(test)]

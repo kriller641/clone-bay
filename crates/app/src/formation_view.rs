@@ -5,20 +5,14 @@ use clone_bay_core::formations::{Direction, Preset, View, AU, KM, MAX_PROBES, RA
 use eframe::egui;
 
 use crate::formation_flow::{
-    balance_note, format_km, format_number, nudged, parse_degrees, parse_distance_km, parse_factor,
-    parse_km, range_label, type_coordinate, type_distance, FormationFlow, Step, NUDGE,
+    balance_note, nudged, parse_degrees, parse_distance_km, parse_factor, parse_km, range_label,
+    type_coordinate, type_distance, FormationFlow, Step, NUDGE,
 };
-use crate::list_model::counted;
+use crate::list_model::screen_title;
+use crate::list_model::{counted, format_decimal};
 use crate::viewer::{self, Camera, Picked};
+use crate::widgets::Request;
 use crate::widgets::{footer, problem_line, save_buttons, save_messages, typed_number, SaveButton};
-
-/// What the user asked for on this frame that the caller has to act on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Request {
-    None,
-    /// Leave the editor and go back to the file list.
-    Close,
-}
 
 /// How much of the room under the list the picture takes, each way, within
 /// the sizes below.
@@ -29,10 +23,7 @@ const VIEW_MAX_WIDTH: f32 = 900.0;
 
 /// The heading of the editor: whose formations these are.
 pub fn title(flow: &FormationFlow) -> String {
-    match &flow.name {
-        Some(name) => format!("Probe formations for {name} (account {})", flow.entry.id),
-        None => format!("Probe formations for account {}", flow.entry.id),
-    }
+    screen_title("Probe formations for", &flow.entry, flow.name.as_deref())
 }
 
 /// The arrows on the buttons either side of a coordinate.
@@ -409,7 +400,7 @@ fn formation_editor(
                     // one moves towards the direction named first.
                     let mut moved = nudge_button(ui, LEFT_ARROW, grows, *coordinate, NUDGE);
                     let box_id = ui.id().with(("probe", id, index, axis));
-                    let shown = format_km(*coordinate / KM);
+                    let shown = format_decimal(*coordinate / KM);
                     let (_, typed) =
                         typed_number(ui, box_id, COORDINATE_BOX_WIDTH, shown, parse_km);
                     if let Some(km) = typed {
@@ -429,7 +420,7 @@ fn formation_editor(
                 );
             } else {
                 let box_id = ui.id().with(("probe", id, index, "distance"));
-                let shown = format_km(probe.distance() / KM);
+                let shown = format_decimal(probe.distance() / KM);
                 let (_, typed) = typed_number(
                     ui,
                     box_id,
@@ -476,7 +467,7 @@ fn formation_editor(
             formation.scale(2.0);
         }
         let factor_id = ui.id().with("scale factor");
-        let shown = format_number(tools.scale_factor);
+        let shown = format_decimal(tools.scale_factor);
         let (_, typed) = typed_number(ui, factor_id, TOOL_BOX_WIDTH, shown, parse_factor);
         if let Some(factor) = typed {
             tools.scale_factor = factor;
@@ -506,7 +497,7 @@ fn formation_editor(
     ui.horizontal(|ui| {
         ui.label("Turn by");
         let degrees_id = ui.id().with("turn degrees");
-        let shown = format_number(tools.turn_degrees);
+        let shown = format_decimal(tools.turn_degrees);
         let (_, typed) = typed_number(ui, degrees_id, TOOL_BOX_WIDTH, shown, parse_degrees);
         if let Some(degrees) = typed {
             tools.turn_degrees = degrees;

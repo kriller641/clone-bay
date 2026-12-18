@@ -18,7 +18,7 @@ use clone_bay_core::tab_order::TabOrderError;
 
 use crate::background::{poll, Polled};
 use crate::services::Services;
-use crate::state::Wake;
+use crate::services::Wake;
 
 /// Shown when a save's worker stopped without reporting back.
 pub const SAVE_LOST: &str = "The save stopped unexpectedly, so it isn't known whether the file \

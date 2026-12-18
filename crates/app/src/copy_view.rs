@@ -9,22 +9,16 @@ use eframe::egui;
 use egui_extras::{Column, TableBuilder};
 
 use crate::copy_flow::{ChatPicker, CopyFlow, Stage};
-use crate::list_model::{counted, format_age, format_size, kind_label, SortColumn};
+use crate::list_model::screen_title;
+use crate::list_model::{counted, format_age, format_size, SortColumn};
 use crate::theme::{self, ROW_HEIGHT};
+use crate::widgets::Request;
 use crate::widgets::{
     eve_closed_box, footer, marker, note, primary_button, problem_line, sort_header, steps,
 };
 
 /// The steps of a copy, as shown at the top of every copy screen.
 const STEPS: [&str; 3] = ["Choose", "Review", "Done"];
-
-/// What the user asked for on this frame that the caller has to act on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Request {
-    None,
-    /// Leave the copy screens and go back to the file list.
-    Close,
-}
 
 /// What each kind of file keeps, in the user's words.
 pub fn kept_summary(kind: FileKind) -> &'static str {
@@ -102,11 +96,11 @@ pub fn result_headline(report: &CopyReport) -> String {
 
 /// The heading of every copy screen: whose settings are being copied.
 pub fn source_title(flow: &CopyFlow) -> String {
-    let kind = kind_label(flow.source.kind).to_lowercase();
-    match &flow.source_name {
-        Some(name) => format!("Copy settings from {name} ({kind} {})", flow.source.id),
-        None => format!("Copy settings from {kind} {}", flow.source.id),
-    }
+    screen_title(
+        "Copy settings from",
+        &flow.source,
+        flow.source_name.as_deref(),
+    )
 }
 
 pub fn draw(ui: &mut egui::Ui, flow: &mut CopyFlow) -> Request {
@@ -135,7 +129,7 @@ pub fn draw(ui: &mut egui::Ui, flow: &mut CopyFlow) -> Request {
                     open_backups = done(ui, report, &|path| flow.name_of(path), &mut every_file);
                 }
                 Err(reason) => {
-                    let reason = crate::state::capitalise(reason);
+                    let reason = crate::list_model::capitalise(reason);
                     ui.colored_label(ui.visuals().error_fg_color, format!("{reason}."));
                 }
             }

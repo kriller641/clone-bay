@@ -6,12 +6,14 @@ use clone_bay_core::names::NameBook;
 use eframe::egui;
 
 use crate::edit_flow::{
-    clear_ships, distance_label, distance_order, format_decimal, group_choices, is_removable,
-    parse_decimal, parse_distance, parse_whole, preset_choices, preset_label, removable, set_group,
-    system_label, type_label, EditFlow, Row,
+    clear_ships, distance_label, distance_order, group_choices, is_removable, parse_decimal,
+    parse_distance, parse_whole, preset_choices, preset_label, removable, set_group, system_label,
+    type_label, EditFlow, Row,
 };
-use crate::list_model::{counted, kind_label};
+use crate::list_model::screen_title;
+use crate::list_model::{counted, format_decimal};
 use crate::theme;
+use crate::widgets::Request;
 use crate::widgets::{
     dot, footer, problem_line, save_buttons, save_messages, section, section_title, typed_number,
     SaveButton,
@@ -20,21 +22,9 @@ use crate::widgets::{
 /// The width kept for a setting's name, so the controls line up.
 const NAME_WIDTH: f32 = 270.0;
 
-/// What the user asked for on this frame that the caller has to act on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Request {
-    None,
-    /// Leave the edit screen and go back to the file list.
-    Close,
-}
-
 /// The heading of the edit screen: whose settings these are.
 pub fn title(flow: &EditFlow) -> String {
-    let kind = kind_label(flow.entry.kind).to_lowercase();
-    match &flow.name {
-        Some(name) => format!("Settings for {name} ({kind} {})", flow.entry.id),
-        None => format!("Settings for {kind} {}", flow.entry.id),
-    }
+    screen_title("Settings for", &flow.entry, flow.name.as_deref())
 }
 
 pub fn draw(ui: &mut egui::Ui, flow: &mut EditFlow, names: &NameBook) -> Request {

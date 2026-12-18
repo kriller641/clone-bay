@@ -22,6 +22,7 @@ use crate::state::{Leaving, RowAction, Screen, State};
 use crate::tab_view;
 use crate::theme;
 use crate::update_flow::{Notice, UpdateFlow};
+use crate::widgets::Request;
 use crate::widgets::{
     back_requested, marker, note, panel_frame, primary_button, remember_typing, sort_header,
 };
@@ -604,37 +605,37 @@ impl App {
                 egui::CentralPanel::default()
                     .show(ui, |ui| formation_view::draw(ui, flow))
                     .inner
-                    == formation_view::Request::Close,
+                    == Request::Close,
             ),
             Screen::Tabs(flow) => Some(
                 egui::CentralPanel::default()
                     .show(ui, |ui| tab_view::draw(ui, flow))
                     .inner
-                    == tab_view::Request::Close,
+                    == Request::Close,
             ),
             Screen::Restore(flow) => Some(
                 egui::CentralPanel::default()
                     .show(ui, |ui| restore_view::draw(ui, flow))
                     .inner
-                    == restore_view::Request::Close,
+                    == Request::Close,
             ),
             Screen::Edit(flow) => Some(
                 egui::CentralPanel::default()
                     .show(ui, |ui| edit_view::draw(ui, flow, names))
                     .inner
-                    == edit_view::Request::Close,
+                    == Request::Close,
             ),
             Screen::Copy(flow) => Some(
                 egui::CentralPanel::default()
                     .show(ui, |ui| copy_view::draw(ui, flow))
                     .inner
-                    == copy_view::Request::Close,
+                    == Request::Close,
             ),
             Screen::About(flow) => Some(
                 egui::CentralPanel::default()
                     .show(ui, |ui| about_view::draw(ui, flow))
                     .inner
-                    == about_view::Request::Close,
+                    == Request::Close,
             ),
         };
         if let Some(close) = close {

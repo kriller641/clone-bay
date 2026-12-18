@@ -6,15 +6,8 @@ use eframe::egui;
 
 use crate::about_flow::{AboutFlow, NO_BACKUPS, REPOSITORY, VERSION};
 use crate::theme;
+use crate::widgets::Request;
 use crate::widgets::{dot, footer, problem_line, section};
-
-/// What the user asked for on this frame that the caller has to act on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Request {
-    None,
-    /// Leave the page and go back to the file list.
-    Close,
-}
 
 /// The app's one-line description, as in the README.
 const DESCRIPTION: &str =

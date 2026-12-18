@@ -8,7 +8,7 @@ use clone_bay_core::tab_order::{open_file, save, TabLayout, TabOrderError};
 
 use crate::saving::Saving;
 use crate::services::Services;
-use crate::state::Wake;
+use crate::services::Wake;
 
 pub struct TabFlow {
     pub entry: SettingsFileEntry,

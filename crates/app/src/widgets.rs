@@ -3,10 +3,18 @@
 
 use eframe::egui;
 
+use crate::list_model::capitalise;
 use crate::list_model::{Sort, SortColumn};
 use crate::saving::{SaveError, Saving};
-use crate::state::capitalise;
 use crate::theme;
+
+/// What the user asked for on a screen's frame that the caller has to act on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Request {
+    None,
+    /// Leave the screen and go back to the file list.
+    Close,
+}
 
 /// The frame of the toolbar, the details panel and the status bar.
 pub fn panel_frame(ui: &egui::Ui) -> egui::Frame {

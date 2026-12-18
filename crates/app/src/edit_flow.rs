@@ -13,7 +13,7 @@ use clone_bay_core::tab_order::plain_label;
 
 use crate::saving::Saving;
 use crate::services::Services;
-use crate::state::Wake;
+use crate::services::Wake;
 
 /// One setting on the edit screen.
 #[derive(Debug, Clone, PartialEq)]
@@ -470,17 +470,6 @@ fn next_filter_id(used: &[i64]) -> i64 {
         .unwrap_or_else(|| (1..i64::MAX).find(|id| !used.contains(id)).unwrap_or(1))
 }
 
-/// A number setting as shown in its box: up to three decimal places,
-/// without trailing zeros.
-pub fn format_decimal(x: f64) -> String {
-    let text = format!("{x:.3}");
-    let text = text.trim_end_matches('0').trim_end_matches('.');
-    match text {
-        "-0" | "" => "0".to_owned(),
-        other => other.to_owned(),
-    }
-}
-
 /// The entry of a distance list that holds the default for everything
 /// without an entry of its own.
 const DEFAULT_TYPE: i64 = 0;
@@ -523,6 +512,8 @@ pub fn distance_order(entries: &[(i64, i64)], names: &NameBook) -> Vec<usize> {
 #[cfg(test)]
 mod tests {
     use clone_bay_core::names::CharacterName;
+
+    use crate::list_model::format_decimal;
 
     use super::*;
 

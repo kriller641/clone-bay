@@ -18,7 +18,7 @@ use clone_bay_core::names::NameBook;
 use crate::background::{poll, Polled};
 use crate::list_model::{compare_entries, display_name, matches_search, Row, Sort, Status};
 use crate::services::Services;
-use crate::state::Wake;
+use crate::services::Wake;
 
 /// Shown when checking the files stopped without reporting back.
 const CHECK_LOST: &str = "Checking the files stopped unexpectedly. Nothing was changed. Go back \

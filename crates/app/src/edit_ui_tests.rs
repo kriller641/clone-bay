@@ -917,7 +917,7 @@ fn number_settings_are_typed_and_held_to_their_range() {
     let Some(Content::Number(before)) = draft(&ui, "window_transparency") else {
         panic!("not a number");
     };
-    let shown = crate::edit_flow::format_decimal(before);
+    let shown = crate::list_model::format_decimal(before);
     // Each range is shown beside its box.
     assert!(ui.get_all_by_label("0 to 1").count() >= 1);
 

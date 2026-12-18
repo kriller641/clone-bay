@@ -9,8 +9,9 @@ use clone_bay_core::update::{check, download, Offer};
 use clone_bay_core::update_prefs::UpdatePrefs;
 
 use crate::background::{poll, Polled};
+use crate::list_model::megabytes;
 use crate::services::Updater;
-use crate::state::Wake;
+use crate::services::Wake;
 
 /// The one sentence about updates the window shows, if there is one.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -314,11 +315,6 @@ impl UpdateFlow {
 }
 
 /// A size as megabytes with one decimal: `3.2 MB`.
-fn megabytes(bytes: u64) -> String {
-    let tenths = bytes / (1024 * 1024 / 10);
-    format!("{}.{} MB", tenths / 10, tenths % 10)
-}
-
 #[cfg(test)]
 mod tests {
     use std::fs;

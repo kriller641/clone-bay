@@ -2,25 +2,14 @@
 
 use eframe::egui;
 
-use crate::list_model::kind_label;
+use crate::list_model::screen_title;
 use crate::restore_flow::{backup_label, RestoreFlow};
+use crate::widgets::Request;
 use crate::widgets::{eve_closed_box, footer, primary_button, problem_line, section};
-
-/// What the user asked for on this frame that the caller has to act on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Request {
-    None,
-    /// Leave the screen and go back to the file list.
-    Close,
-}
 
 /// The heading of the screen: which file this is.
 pub fn title(flow: &RestoreFlow) -> String {
-    let kind = kind_label(flow.entry.kind).to_lowercase();
-    match &flow.name {
-        Some(name) => format!("Restore {name} ({kind} {})", flow.entry.id),
-        None => format!("Restore {kind} {}", flow.entry.id),
-    }
+    screen_title("Restore", &flow.entry, flow.name.as_deref())
 }
 
 pub fn draw(ui: &mut egui::Ui, flow: &mut RestoreFlow) -> Request {

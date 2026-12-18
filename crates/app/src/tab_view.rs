@@ -4,32 +4,21 @@ use clone_bay_core::discovery::FileKind;
 use clone_bay_core::tab_order::TabLayout;
 use eframe::egui;
 
-use crate::list_model::kind_label;
+use crate::list_model::screen_title;
 use crate::tab_flow::TabFlow;
+use crate::widgets::Request;
 use crate::widgets::{footer, problem_line, save_buttons, save_messages, section, SaveButton};
 
 /// The width kept for a tab's name, so the buttons line up.
 const NAME_WIDTH: f32 = 260.0;
 
-/// What the user asked for on this frame that the caller has to act on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Request {
-    None,
-    /// Leave the screen and go back to the file list.
-    Close,
-}
-
 /// The heading of the screen: whose tabs these are.
 pub fn title(flow: &TabFlow) -> String {
     let what = match flow.entry.kind {
-        FileKind::Account => "Overview tabs",
-        FileKind::Character => "Chat tabs",
+        FileKind::Account => "Overview tabs for",
+        FileKind::Character => "Chat tabs for",
     };
-    let kind = kind_label(flow.entry.kind).to_lowercase();
-    match &flow.name {
-        Some(name) => format!("{what} for {name} ({kind} {})", flow.entry.id),
-        None => format!("{what} for {kind} {}", flow.entry.id),
-    }
+    screen_title(what, &flow.entry, flow.name.as_deref())
 }
 
 /// One line under the heading saying what the lists are.

@@ -9,6 +9,9 @@ use clone_bay_core::platform::EveStatus;
 use clone_bay_core::safe_write::BackupSession;
 use clone_bay_core::update::{Keys, ReleaseSource, Version};
 
+/// Called from background threads to ask the window to redraw.
+pub type Wake = Arc<dyn Fn() + Send + Sync>;
+
 const NAMES_FILE: &str = "names.tsv";
 const COPY_CHOICES_FILE: &str = "copy_choices.tsv";
 const UPDATE_FILE: &str = "update.tsv";
