@@ -114,7 +114,7 @@ impl RestoreFlow {
         match self.saving.poll() {
             // The file, and the list, are different now.
             Some(Ok(())) => self.reload(),
-            Some(Err(error)) => self.problem = Some(error.to_string()),
+            Some(Err(problem)) => self.problem = Some(problem),
             None => {}
         }
     }

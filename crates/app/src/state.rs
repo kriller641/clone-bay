@@ -12,6 +12,7 @@ use clone_bay_core::discovery::{
 use clone_bay_core::names::{look_up, Lookup, NameBook};
 
 use crate::about_flow::AboutFlow;
+use crate::background::{poll, Polled};
 use crate::copy_flow::{CopyFlow, Stage};
 use crate::edit_flow::EditFlow;
 use crate::formation_flow::FormationFlow;
@@ -24,6 +25,12 @@ use crate::update_flow::UpdateFlow;
 
 /// Called from background threads to ask the window to redraw.
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
+
+/// Shown when a name lookup stopped without reporting back.
+const NAMES_LOST: &str = "Looking up character names stopped unexpectedly. Restart Clone Bay to \
+                          try again";
+const TYPES_LOST: &str = "Looking up ship names stopped unexpectedly. Restart Clone Bay to try \
+                          again";
 
 /// What fills the window. One screen shows at a time.
 pub enum Screen {
@@ -356,12 +363,16 @@ impl State {
     }
 
     fn receive_names(&mut self) {
-        let Some(lookup) = self
-            .names_task
-            .as_ref()
-            .and_then(|task| task.try_recv().ok())
-        else {
-            return;
+        let lookup = match poll(self.names_task.as_ref()) {
+            Polled::Waiting => return,
+            Polled::Ready(lookup) => lookup,
+            Polled::Lost => {
+                // Not started again: whatever stopped it would likely stop
+                // it again.
+                self.names_task = None;
+                self.names_problem = Some(NAMES_LOST.to_owned());
+                return;
+            }
         };
         self.names_task = None;
         let finished = lookup.stopped.is_none();
@@ -939,12 +950,14 @@ impl State {
     }
 
     fn receive_types(&mut self) {
-        let Some(lookup) = self
-            .types_task
-            .as_ref()
-            .and_then(|task| task.try_recv().ok())
-        else {
-            return;
+        let lookup = match poll(self.types_task.as_ref()) {
+            Polled::Waiting => return,
+            Polled::Ready(lookup) => lookup,
+            Polled::Lost => {
+                self.types_task = None;
+                self.names_problem = Some(TYPES_LOST.to_owned());
+                return;
+            }
         };
         self.types_task = None;
         let learned = !lookup.found.is_empty();
@@ -1048,6 +1061,25 @@ mod tests {
 
     use super::test_support::{eve_root, state, SMALL_SETTINGS};
     use super::*;
+
+    #[test]
+    fn a_name_lookup_that_stops_without_a_word_is_reported_and_not_waited_for() {
+        let mut state = state(None);
+        state.names_task = Some(crate::background::lost());
+        assert_eq!(
+            state.names_note().as_deref(),
+            Some("Looking up character names…")
+        );
+        state.receive();
+        assert!(state.names_task.is_none());
+        assert_eq!(state.names_note().as_deref(), Some(NAMES_LOST));
+
+        state.names_problem = None;
+        state.types_task = Some(crate::background::lost());
+        state.receive();
+        assert!(state.types_task.is_none());
+        assert_eq!(state.names_note().as_deref(), Some(TYPES_LOST));
+    }
 
     fn settle(state: &mut State) {
         let deadline = Instant::now() + Duration::from_secs(30);

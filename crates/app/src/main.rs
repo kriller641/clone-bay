@@ -12,6 +12,7 @@ mod about_flow;
 mod about_ui_tests;
 mod about_view;
 mod app;
+mod background;
 mod copy_flow;
 #[cfg(test)]
 mod copy_ui_tests;

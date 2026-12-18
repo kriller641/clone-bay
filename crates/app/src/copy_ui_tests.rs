@@ -1341,6 +1341,46 @@ fn esc_leaves_the_result_of_a_copy() {
 }
 
 #[test]
+fn a_copy_that_stops_without_a_word_is_reported_and_the_screen_can_be_left() {
+    let dir = profile();
+    let gate = EveGate::default();
+    let services = Services {
+        eve_status: gate.eve_status(),
+        ..services(EveStatus::NotRunning)
+    };
+    let mut ui = harness_with(dir.path(), services);
+    click(&mut ui, "1");
+    click(&mut ui, "Copy to other files");
+    click(&mut ui, "2");
+    check_files(&mut ui);
+    click(&mut ui, "Copy now");
+    assert!(stage_is(&ui, |stage| matches!(stage, Stage::Copying)));
+    ui.state_mut().state.copy_mut().unwrap().lose_worker();
+    settle(&mut ui);
+    assert!(!flow(&ui).busy());
+    assert!(stage_is(&ui, |stage| matches!(
+        stage,
+        Stage::Done(Err(why)) if why.starts_with("The copy stopped unexpectedly, so some files")
+    )));
+    gate.open();
+    press_esc(&mut ui);
+    assert!(ui.state().state.copy().is_none());
+}
+
+#[test]
+fn checking_files_that_stops_without_a_word_says_nothing_changed() {
+    let dir = profile();
+    let mut ui = copy_screen(dir.path(), EveStatus::NotRunning);
+    click(&mut ui, "2");
+    ui.state_mut().state.copy_mut().unwrap().lose_worker();
+    settle(&mut ui);
+    assert!(stage_is(&ui, |stage| matches!(
+        stage,
+        Stage::Done(Err(why)) if why.starts_with("Checking the files stopped unexpectedly. Nothing was changed.")
+    )));
+}
+
+#[test]
 fn esc_does_nothing_while_files_are_copied() {
     let dir = profile();
     let gate = EveGate::default();

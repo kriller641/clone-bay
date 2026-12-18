@@ -14,6 +14,7 @@ use crate::app::test_support::{
     click, harness_with, press_esc, press_mouse_back, press_window_close, settle, shows,
     wait_until, Ui,
 };
+use crate::saving::SAVE_LOST;
 use crate::services::test_support::EveGate;
 use crate::services::Services;
 use crate::tab_flow::TabFlow;
@@ -485,6 +486,38 @@ fn leaving_with_an_order_not_saved_asks_first() {
             .opens_on,
         Some(1)
     );
+}
+
+// The edit, formation, tab and restore screens share `Saving`, so this
+// covers all four.
+#[test]
+fn a_save_that_stops_without_a_word_is_reported_and_the_screen_can_be_left() {
+    let dir = profile();
+    let gate = EveGate::default();
+    let services = Services {
+        eve_status: gate.eve_status(),
+        ..services(EveStatus::NotRunning)
+    };
+    let mut ui = harness_with(dir.path(), services);
+    click(&mut ui, "1");
+    click(&mut ui, "Order overview tabs");
+    click(&mut ui, "Open on the first tab");
+    click(&mut ui, "Save changes");
+    assert!(flow(&ui).busy());
+    ui.state_mut()
+        .state
+        .tabs_mut()
+        .unwrap()
+        .saving
+        .lose_worker();
+    settle(&mut ui);
+    assert!(!flow(&ui).busy());
+    assert_eq!(flow(&ui).problem.as_deref(), Some(SAVE_LOST));
+    ui.get_by_label(&format!("{SAVE_LOST}."));
+    gate.open();
+    // Leaving is no longer refused; it asks about the unsaved order instead.
+    press_mouse_back(&mut ui);
+    assert!(ui.state().state.leave_prompt.is_some());
 }
 
 #[test]

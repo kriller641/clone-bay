@@ -432,7 +432,7 @@ impl FormationFlow {
     pub fn poll(&mut self) {
         match self.saving.poll() {
             Some(Ok(())) => self.reload(),
-            Some(Err(error)) => self.problem = Some(error.to_string()),
+            Some(Err(problem)) => self.problem = Some(problem),
             None => {}
         }
     }

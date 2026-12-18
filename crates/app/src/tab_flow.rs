@@ -153,7 +153,7 @@ impl TabFlow {
         match self.saving.poll() {
             // Show what the file holds now.
             Some(Ok(())) => self.reload(),
-            Some(Err(error)) => self.problem = Some(error.to_string()),
+            Some(Err(problem)) => self.problem = Some(problem),
             None => {}
         }
     }

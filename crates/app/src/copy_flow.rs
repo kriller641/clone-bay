@@ -15,9 +15,19 @@ use clone_bay_core::discovery::SettingsFileEntry;
 use clone_bay_core::groups::{groups_for, has_chat_channels, Channel, Group, Scope, Selection};
 use clone_bay_core::names::NameBook;
 
+use crate::background::{poll, Polled};
 use crate::list_model::{compare_entries, display_name, matches_search, Row, Sort, Status};
 use crate::services::Services;
 use crate::state::Wake;
+
+/// Shown when checking the files stopped without reporting back.
+const CHECK_LOST: &str = "Checking the files stopped unexpectedly. Nothing was changed. Go back \
+                          and try again";
+
+/// Shown when the copy stopped without reporting back.
+const COPY_LOST: &str = "The copy stopped unexpectedly, so some files may have been changed. \
+                         Check them in the file list, and restore any that look wrong from \
+                         their backups";
 
 /// A file the settings could be copied onto.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -484,6 +494,13 @@ impl CopyFlow {
         });
     }
 
+    /// Makes the running step's worker vanish without a word, as a panic in
+    /// it would.
+    #[cfg(test)]
+    pub fn lose_worker(&mut self) {
+        self.pending = Some(crate::background::lost());
+    }
+
     /// Carries out the reviewed plan in the background.
     pub fn start_copy(&mut self) {
         if !self.can_copy() {
@@ -543,12 +560,20 @@ impl CopyFlow {
 
     /// Applies the result of a background step, if it has finished.
     pub fn poll(&mut self) {
-        let Some(finished) = self
-            .pending
-            .as_ref()
-            .and_then(|pending| pending.try_recv().ok())
-        else {
-            return;
+        let finished = match poll(self.pending.as_ref()) {
+            Polled::Waiting => return,
+            Polled::Ready(finished) => finished,
+            Polled::Lost => {
+                self.pending = None;
+                // Checking only reads; copying may have written some files.
+                let why = if matches!(self.stage, Stage::Copying) {
+                    COPY_LOST
+                } else {
+                    CHECK_LOST
+                };
+                self.stage = Stage::Done(Err(why.to_owned()));
+                return;
+            }
         };
         self.pending = None;
         match finished {

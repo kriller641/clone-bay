@@ -16,8 +16,14 @@ use clone_bay_core::restore::RestoreError;
 use clone_bay_core::safe_write::BackupSession;
 use clone_bay_core::tab_order::TabOrderError;
 
+use crate::background::{poll, Polled};
 use crate::services::Services;
 use crate::state::Wake;
+
+/// Shown when a save's worker stopped without reporting back.
+pub const SAVE_LOST: &str = "The save stopped unexpectedly, so it isn't known whether the file \
+                             was changed. Go back to the file list and check it before trying \
+                             again";
 
 /// Why a save was refused, as each screen's core module reports it.
 pub trait SaveError: Display + Send + 'static {
@@ -129,10 +135,21 @@ impl<E: SaveError> Saving<E> {
     }
 
     /// The result of the save, once it has finished. A success is recorded
-    /// here; the screen should then read the file again. A refusal is handed
-    /// back for the screen to show.
-    pub fn poll(&mut self) -> Option<Result<(), E>> {
-        let result = self.pending.as_ref()?.try_recv().ok()?;
+    /// here; the screen should then read the file again. A refusal, or a
+    /// save that stopped without a word, is handed back as the text to show.
+    pub fn poll(&mut self) -> Option<Result<(), String>> {
+        let result = match poll(self.pending.as_ref()) {
+            Polled::Waiting => return None,
+            Polled::Ready(result) => result,
+            Polled::Lost => {
+                self.pending = None;
+                self.eve_closed_confirmed = false;
+                // It may have got as far as writing, so the file list is
+                // read again.
+                self.changed_file = true;
+                return Some(Err(SAVE_LOST.to_owned()));
+            }
+        };
         self.pending = None;
         Some(match result {
             Ok(backup) => {
@@ -149,8 +166,15 @@ impl<E: SaveError> Saving<E> {
                 if error.eve_unknown() {
                     self.needs_eve_confirmation = true;
                 }
-                Err(error)
+                Err(error.to_string())
             }
         })
+    }
+
+    /// Makes the running save's worker vanish without a word, as a panic in
+    /// it would.
+    #[cfg(test)]
+    pub fn lose_worker(&mut self) {
+        self.pending = Some(crate::background::lost());
     }
 }

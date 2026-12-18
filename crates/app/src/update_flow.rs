@@ -8,6 +8,7 @@ use clone_bay_core::install::{old_path, staged_path, swap_in, undo_swap, Install
 use clone_bay_core::update::{check, download, Offer};
 use clone_bay_core::update_prefs::UpdatePrefs;
 
+use crate::background::{poll, Polled};
 use crate::services::Updater;
 use crate::state::Wake;
 
@@ -169,12 +170,22 @@ impl UpdateFlow {
     pub fn receive(&mut self) -> bool {
         let mut became_ready = false;
         loop {
-            let Some(event) = self
-                .events
-                .as_ref()
-                .and_then(|events| events.try_recv().ok())
-            else {
-                return became_ready;
+            let event = match poll(self.events.as_ref()) {
+                Polled::Waiting => return became_ready,
+                Polled::Ready(event) => event,
+                Polled::Lost => {
+                    self.events = None;
+                    // A lost check just offers nothing, as a failed one
+                    // does. A lost download only ever wrote the staged file,
+                    // never the running exe.
+                    if let Stage::Downloading { .. } = self.stage {
+                        self.stage = Stage::Failed {
+                            why: "the download stopped unexpectedly".to_owned(),
+                            unchanged: true,
+                        };
+                    }
+                    return became_ready;
+                }
             };
             match event {
                 Event::Checked(offer) => {
@@ -453,6 +464,33 @@ mod tests {
         assert_eq!(fs::read(&exe).unwrap(), b"old");
         assert!(!staged_path(&exe).exists());
         assert!(!flow.install());
+    }
+
+    #[test]
+    fn a_download_that_stops_without_a_word_fails_and_changes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let (updater, _, _) = fake_updater(dir.path(), "0.1.5");
+        let exe = updater.exe.clone();
+        let mut flow = UpdateFlow::new(updater, quiet(), None);
+        wait(&mut flow, offered);
+        let Stage::Offered(offer) = &flow.stage else {
+            panic!("not offered");
+        };
+        flow.stage = Stage::Downloading {
+            offer: offer.clone(),
+            received: 0,
+        };
+        flow.events = Some(crate::background::lost());
+        assert!(!flow.receive());
+        assert!(flow.events.is_none());
+        assert_eq!(
+            flow.notice(),
+            Some(Notice::Failed(
+                "Couldn't update: the download stopped unexpectedly. Clone Bay is unchanged."
+                    .to_owned()
+            ))
+        );
+        assert_eq!(fs::read(&exe).unwrap(), b"old");
     }
 
     #[test]
