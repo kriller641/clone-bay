@@ -1,0 +1,235 @@
+//! Character and item-type names, account labels and main marks: looking
+//! them up in the background, keeping them, and the questions about them.
+
+use std::sync::mpsc;
+use std::sync::Arc;
+use std::thread;
+
+use clone_bay_core::discovery::FileKind;
+use clone_bay_core::names::look_up;
+
+use super::State;
+use crate::background::{poll, Polled};
+use crate::list_model::capitalise;
+
+/// Shown when a name lookup stopped without reporting back.
+pub(super) const NAMES_LOST: &str =
+    "Looking up character names stopped unexpectedly. Restart Clone Bay to \
+                          try again";
+pub(super) const TYPES_LOST: &str =
+    "Looking up ship names stopped unexpectedly. Restart Clone Bay to try \
+                          again";
+
+impl State {
+    /// Looks up the names of listed characters that aren't known yet, in
+    /// the background. Does nothing if a lookup is already running; the
+    /// rest are picked up when it finishes.
+    pub(super) fn start_name_lookup(&mut self) {
+        if self.names_task.is_some() {
+            return;
+        }
+        let mut ids: Vec<u64> = self
+            .rows
+            .iter()
+            .filter(|row| row.entry.kind == FileKind::Character)
+            .map(|row| row.entry.id)
+            .filter(|&id| self.names.needs_lookup(id))
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        if ids.is_empty() {
+            return;
+        }
+        let source = Arc::clone(&self.services.name_source);
+        let wake = Arc::clone(&self.wake);
+        let (sender, receiver) = mpsc::channel();
+        self.names_task = Some(receiver);
+        thread::spawn(move || {
+            let lookup = look_up(source.as_ref(), &ids);
+            // If the window has gone there is nobody to tell.
+            let _ = sender.send(lookup);
+            wake();
+        });
+    }
+
+    pub(super) fn receive_names(&mut self) {
+        let lookup = match poll(self.names_task.as_ref()) {
+            Polled::Waiting => return,
+            Polled::Ready(lookup) => lookup,
+            Polled::Lost => {
+                // Not started again: whatever stopped it would likely stop
+                // it again.
+                self.names_task = None;
+                self.names_problem = Some(NAMES_LOST.to_owned());
+                return;
+            }
+        };
+        self.names_task = None;
+        let finished = lookup.stopped.is_none();
+        let learned = !lookup.found.is_empty();
+        for (id, name) in lookup.found {
+            self.names.set_character(id, name);
+        }
+        self.names_problem = lookup.stopped.map(|error| capitalise(&error.to_string()));
+        if learned {
+            self.save_names();
+        }
+        if finished {
+            // Another profile may have been opened in the meantime.
+            self.start_name_lookup();
+        }
+    }
+
+    pub(super) fn save_names(&mut self) {
+        if let Some(file) = &self.services.names_file {
+            if let Err(error) = self.names.save(file) {
+                self.names_problem = Some(format!("Couldn't save names ({error})"));
+            }
+        }
+    }
+
+    /// A short note about names for the status line, when there is
+    /// something to say.
+    pub fn names_note(&self) -> Option<String> {
+        if self.names_task.is_some() {
+            Some("Looking up character names…".to_owned())
+        } else {
+            self.names_file_problem
+                .clone()
+                .or_else(|| self.names_problem.clone())
+        }
+    }
+
+    /// The label being typed for account `id`, starting from the saved one.
+    pub fn label_draft(&mut self, id: u64) -> &mut String {
+        let stale = !matches!(&self.label_draft, Some((draft_id, _)) if *draft_id == id);
+        if stale {
+            let saved = self.names.account_label(id).unwrap_or_default().to_owned();
+            self.label_draft = Some((id, saved));
+        }
+        &mut self
+            .label_draft
+            .get_or_insert_with(|| (id, String::new()))
+            .1
+    }
+
+    /// Saves the label being typed.
+    pub fn commit_label_draft(&mut self) {
+        if let Some((id, label)) = &self.label_draft {
+            self.names.set_account_label(*id, label);
+            self.save_names();
+        }
+    }
+
+    /// The ID of the main character or main account, if one is marked.
+    pub fn main_of(&self, kind: FileKind) -> Option<u64> {
+        match kind {
+            FileKind::Character => self.names.main_character(),
+            FileKind::Account => self.names.main_account(),
+        }
+    }
+
+    pub(super) fn set_main(&mut self, kind: FileKind, id: Option<u64>) {
+        match kind {
+            FileKind::Character => self.names.set_main_character(id),
+            FileKind::Account => self.names.set_main_account(id),
+        }
+        self.save_names();
+    }
+
+    /// The "Mark as main" box of the selected file was clicked.
+    ///
+    /// Marking a file when there is no main of its kind happens at once.
+    /// Unmarking the main, or marking a file when another is the main,
+    /// waits for the user to confirm.
+    pub fn toggle_main_selected(&mut self) {
+        let Some((kind, id)) = self
+            .selected_row()
+            .map(|row| (row.entry.kind, row.entry.id))
+        else {
+            return;
+        };
+        match self.main_of(kind) {
+            None => {
+                self.main_prompt = None;
+                self.set_main(kind, Some(id));
+            }
+            Some(main) if main == id => self.main_prompt = Some((kind, id, false)),
+            Some(_) => self.main_prompt = Some((kind, id, true)),
+        }
+    }
+
+    /// The change of main waiting for a yes or no, if it is about the
+    /// selected file.
+    pub fn main_prompt_for_selected(&self) -> Option<(FileKind, u64, bool)> {
+        let row = self.selected_row()?;
+        self.main_prompt
+            .filter(|(kind, id, _)| (*kind, *id) == (row.entry.kind, row.entry.id))
+    }
+
+    /// The user said yes to the change of main that was waiting.
+    pub fn confirm_main(&mut self) {
+        if let Some((kind, id, make_main)) = self.main_prompt.take() {
+            self.set_main(kind, make_main.then_some(id));
+        }
+    }
+
+    /// The user said no to the change of main that was waiting.
+    pub fn cancel_main(&mut self) {
+        self.main_prompt = None;
+    }
+
+    /// Looks up the names of the item types on the edit screen that aren't
+    /// known yet, in the background.
+    pub(super) fn start_type_lookup(&mut self) {
+        if self.types_task.is_some() {
+            return;
+        }
+        let Some(flow) = self.edit() else {
+            return;
+        };
+        let ids: Vec<u64> = flow
+            .type_ids()
+            .into_iter()
+            .filter(|&id| self.names.item_type_needs_lookup(id))
+            // Ships and structures built into the app need no lookup.
+            .filter(|&id| clone_bay_core::bundled::bundled_type_name(id).is_none())
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        let source = Arc::clone(&self.services.type_name_source);
+        let wake = Arc::clone(&self.wake);
+        let (sender, receiver) = mpsc::channel();
+        self.types_task = Some(receiver);
+        thread::spawn(move || {
+            let lookup = look_up(source.as_ref(), &ids);
+            // If the window has gone there is nobody to tell.
+            let _ = sender.send(lookup);
+            wake();
+        });
+    }
+
+    pub(super) fn receive_types(&mut self) {
+        let lookup = match poll(self.types_task.as_ref()) {
+            Polled::Waiting => return,
+            Polled::Ready(lookup) => lookup,
+            Polled::Lost => {
+                self.types_task = None;
+                self.names_problem = Some(TYPES_LOST.to_owned());
+                return;
+            }
+        };
+        self.types_task = None;
+        let learned = !lookup.found.is_empty();
+        for (id, name) in lookup.found {
+            self.names.set_item_type(id, name);
+        }
+        if let Some(error) = lookup.stopped {
+            self.names_problem = Some(capitalise(&error.to_string()));
+        }
+        if learned {
+            self.save_names();
+        }
+    }
+}
