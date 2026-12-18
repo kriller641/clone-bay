@@ -140,8 +140,8 @@ fn an_account_can_be_given_a_label_which_is_saved() {
     // "no label".
     assert_eq!(ui.query_all_by_label("Main account").count(), 2);
     assert!(!shows(&ui, "no label"));
-    // The box still holds exactly what was typed, trailing space and all.
-    assert_eq!(ui.state_mut().state.label_draft(5), "Main account ");
+    // Once saved, the box shows the label as it was stored.
+    assert_eq!(ui.state_mut().state.label_draft(5), "Main account");
 
     drop(ui);
     let ui = open(dir.path(), &FakeNames::offline(), Some(&file));
@@ -209,6 +209,38 @@ fn a_label_is_saved_when_another_file_is_picked_and_esc_cancels() {
     settle(&mut ui);
     assert_eq!(saved_label(&file, 5).as_deref(), Some("Alt"));
     assert_eq!(ui.state_mut().state.label_draft(5), "Alt");
+}
+
+#[test]
+fn a_label_with_extra_spaces_is_saved_once_and_shown_as_stored() {
+    let dir = profile();
+    let data = tempfile::tempdir().unwrap();
+    let file = data.path().join("names.tsv");
+    let mut ui = open(dir.path(), &known(), Some(&file));
+    let state = &mut ui.state_mut().state;
+    *state.label_draft(5) = "Main  acct".to_owned();
+    state.commit_label_draft();
+    assert_eq!(saved_label(&file, 5).as_deref(), Some("Main acct"));
+    assert_eq!(state.label_draft(5), "Main acct");
+    // Nothing new to say, so nothing is written: the file isn't made again.
+    fs::remove_file(&file).unwrap();
+    *state.label_draft(5) = "Main  acct".to_owned();
+    state.commit_label_draft();
+    state.commit_label_draft();
+    assert!(!file.exists());
+}
+
+#[test]
+fn a_label_still_being_typed_is_kept_when_a_screen_is_opened_from_the_panel() {
+    let dir = profile();
+    let data = tempfile::tempdir().unwrap();
+    let file = data.path().join("names.tsv");
+    let mut ui = open(dir.path(), &known(), Some(&file));
+    click(&mut ui, "5");
+    type_label(&mut ui, 5, "Hauler");
+    click(&mut ui, "Copy to other files");
+    assert!(ui.state().state.copy().is_some());
+    assert_eq!(saved_label(&file, 5).as_deref(), Some("Hauler"));
 }
 
 #[test]

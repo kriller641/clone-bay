@@ -496,6 +496,9 @@ impl State {
     /// Does what was chosen from a row's right-click menu or the panel
     /// beside the list, to the selected file.
     pub fn act_on_selected(&mut self, action: RowAction) {
+        // A button pressed while the label box still has the keyboard leaves
+        // the file list before the box notices; keep what was typed.
+        self.commit_label_draft();
         match action {
             RowAction::ToggleMain => self.toggle_main_selected(),
             RowAction::Copy => self.begin_copy(),

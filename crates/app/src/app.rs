@@ -719,7 +719,7 @@ mod tests {
         assert!(harness.state().state.rows.is_empty());
         harness.get_by_label(
             "This is a Clone Bay backup folder, and backups can't be changed here. Open the \
-             profile folder it belongs to, and use Restore to bring a backup back",
+             profile folder it belongs to, and use Restore to bring a backup back.",
         );
     }
 

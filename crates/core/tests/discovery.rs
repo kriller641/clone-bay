@@ -219,8 +219,22 @@ fn a_clone_bay_backup_folder_is_refused_however_it_is_reached() {
     assert_eq!(
         DiscoveryError::BackupFolder.to_string(),
         "this is a Clone Bay backup folder, and backups can't be changed here. Open the \
-         profile folder it belongs to, and use Restore to bring a backup back"
+         profile folder it belongs to, and use Restore to bring a backup back."
     );
+}
+
+#[test]
+fn profiles_found_inside_a_backup_folder_are_left_out() {
+    let root = tempfile::tempdir().unwrap();
+    let inside = root
+        .path()
+        .join("clone-bay-backups")
+        .join("20261031-120000");
+    let profile = inside
+        .join("c_eve_sharedcache_tq_tranquility")
+        .join("settings_Default");
+    touch(&profile.join("core_char_1.dat"), b"x");
+    assert!(find_profiles(&inside).unwrap().is_empty());
 }
 
 #[test]

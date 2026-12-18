@@ -29,7 +29,7 @@ pub enum DiscoveryError {
     },
     #[error(
         "this is a Clone Bay backup folder, and backups can't be changed here. Open the profile \
-         folder it belongs to, and use Restore to bring a backup back"
+         folder it belongs to, and use Restore to bring a backup back."
     )]
     BackupFolder,
 }

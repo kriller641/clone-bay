@@ -119,13 +119,15 @@ impl State {
     }
 
     /// Saves the label being typed, if it says something other than the
-    /// saved one.
+    /// saved one once tidied the way a label is stored. The box then shows
+    /// the label as stored.
     pub fn commit_label_draft(&mut self) {
-        if let Some((id, label)) = &self.label_draft {
-            if self.names.account_label(*id).unwrap_or_default() == label.trim() {
-                return;
-            }
-            self.names.set_account_label(*id, label);
+        let Some((id, label)) = self.label_draft.take() else {
+            return;
+        };
+        let before = self.names.account_label(id).map(str::to_owned);
+        self.names.set_account_label(id, &label);
+        if self.names.account_label(id) != before.as_deref() {
             self.save_names();
         }
     }
