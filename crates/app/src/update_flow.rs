@@ -4,7 +4,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
 use std::thread;
 
-use clone_bay_core::install::{old_path, staged_path, swap_in, undo_swap, InstallError};
+use clone_bay_core::install::{old_path, staged_path, undo_swap, InstallError};
 use clone_bay_core::update::{check, download, Offer};
 use clone_bay_core::update_prefs::UpdatePrefs;
 
@@ -231,12 +231,10 @@ impl UpdateFlow {
             return false;
         };
         let exe = &self.updater.exe;
-        let installed = match swap_in(exe, &staged_path(exe)) {
-            // `swap_in` puts the old exe back itself; if the app's name now
-            // holds nothing, that failed too.
-            Err(error @ InstallError::Replace(_)) if !exe.exists() => {
-                Err((error.to_string(), false))
-            }
+        let installed = match (self.updater.swap)(exe) {
+            // The swap puts the old exe back itself when it fails, and says
+            // so when it couldn't.
+            Err(error @ InstallError::RollbackFailed { .. }) => Err((error.to_string(), false)),
             Err(error) => Err((error.to_string(), true)),
             Ok(()) => match (self.updater.start)(exe, &self.updater.running.to_string()) {
                 Ok(()) => Ok(()),
@@ -541,6 +539,58 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("unchanged"), "{text}");
+    }
+
+    /// An updater whose swap fails with `error`, ready to install.
+    fn failing_swap(dir: &std::path::Path, error: InstallError) -> UpdateFlow {
+        let (mut updater, _, _) = fake_updater(dir, "0.1.5");
+        updater.swap = Arc::new(move |_| Err(error.clone()));
+        let mut flow = UpdateFlow::new(updater, quiet(), None);
+        wait(&mut flow, offered);
+        flow.start_update();
+        wait(&mut flow, |flow| {
+            matches!(flow.notice(), Some(Notice::Ready(_)))
+        });
+        flow
+    }
+
+    #[test]
+    fn a_swap_that_put_the_old_version_back_says_nothing_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut flow = failing_swap(dir.path(), InstallError::Replace("locked".to_owned()));
+        assert!(!flow.install());
+        assert_eq!(
+            flow.notice(),
+            Some(Notice::Failed(
+                "Couldn't update: the app's file couldn't be replaced (locked). Clone Bay is \
+                 unchanged."
+                    .to_owned()
+            ))
+        );
+    }
+
+    #[test]
+    fn a_swap_that_could_not_put_the_old_version_back_says_where_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("clone-bay.exe.old");
+        let error = InstallError::RollbackFailed {
+            replace: "locked".to_owned(),
+            undo: "denied".to_owned(),
+            old: old.clone(),
+        };
+        let mut flow = failing_swap(dir.path(), error);
+        assert!(!flow.install());
+        let Some(Notice::Failed(text)) = flow.notice() else {
+            panic!("{:?}", flow.notice());
+        };
+        assert_eq!(
+            text,
+            format!(
+                "Couldn't update: the app's file couldn't be replaced (locked; putting the old \
+                 version back also failed (denied), it is at {}).",
+                old.display()
+            )
+        );
     }
 
     #[test]

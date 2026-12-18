@@ -17,6 +17,7 @@ exclude_globs = [
     "crates/app/build.rs",
     "crates/app/src/main.rs",
     "crates/app/src/app.rs",
+    "crates/app/src/app/*.rs",
     "crates/app/src/viewer.rs",
     "crates/app/src/*_view.rs",
     "crates/app/src/widgets.rs",

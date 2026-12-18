@@ -483,7 +483,9 @@ impl CopyFlow {
         self.refusal = None;
         thread::spawn(move || {
             let report = |done: usize| {
-                progress.store(done, Ordering::SeqCst);
+                // Files are checked or copied on several threads, which can
+                // report out of order; the count only ever goes up.
+                progress.fetch_max(done, Ordering::SeqCst);
                 wake();
             };
             let plan = plan_copy_scoped(&source, &targets, scope, &report)
@@ -517,7 +519,9 @@ impl CopyFlow {
         self.refusal = None;
         thread::spawn(move || {
             let report = |done: usize| {
-                progress.store(done, Ordering::SeqCst);
+                // Files are checked or copied on several threads, which can
+                // report out of order; the count only ever goes up.
+                progress.fetch_max(done, Ordering::SeqCst);
                 wake();
             };
             let eve = (services.eve_status)();

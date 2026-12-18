@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use clone_bay_core::install::InstallError;
 use clone_bay_core::names::{Esi, NameSource};
 use clone_bay_core::platform::EveStatus;
 use clone_bay_core::safe_write::BackupSession;
@@ -70,12 +71,18 @@ pub struct Updater {
     pub now: Arc<dyn Fn() -> u64 + Send + Sync>,
     /// Runs a downloaded exe to prove it starts and is the version given.
     pub self_test: Arc<ExeAction>,
+    /// Puts the downloaded exe in place of the running one (`exe`), keeping
+    /// the old one aside; see `install::swap_in`.
+    pub swap: Arc<SwapAction>,
     /// Starts the exe that has just been put in place, given the version
     /// it replaced.
     pub start: Arc<ExeAction>,
     /// Opens the page releases are downloaded from.
     pub open_page: Arc<dyn Fn() -> Result<(), String> + Send + Sync>,
 }
+
+/// Puts the downloaded exe in place of the one given.
+pub type SwapAction = dyn Fn(&Path) -> Result<(), InstallError> + Send + Sync;
 
 /// Something done with an exe and a version number. Errors are in plain
 /// words for showing to the user.
@@ -158,6 +165,7 @@ fn real_updater() -> Option<Updater> {
         self_test: Arc::new(|staged, version| {
             install::self_test(staged, version, SELF_TEST_LIMIT).map_err(|error| error.to_string())
         }),
+        swap: Arc::new(|exe| install::swap_in(exe, &install::staged_path(exe))),
         start: Arc::new(|exe, old_version| {
             // The folder the app was opened with goes to the new version.
             let folder = match crate::launch::parse(std::env::args_os().skip(1)) {
@@ -378,6 +386,9 @@ pub mod test_support {
                 } else {
                     Ok(())
                 }
+            }),
+            swap: Arc::new(|exe| {
+                clone_bay_core::install::swap_in(exe, &clone_bay_core::install::staged_path(exe))
             }),
             start: Arc::new(move |_, old_version| {
                 if *starting.start_fails.lock().unwrap() {

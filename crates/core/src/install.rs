@@ -26,6 +26,18 @@ pub enum InstallError {
     SelfTestFailed,
     #[error("the app's file couldn't be replaced ({0})")]
     Replace(String),
+    /// The new exe couldn't be put in place, and the old one couldn't be put
+    /// back either: the app's own name now holds nothing.
+    #[error(
+        "the app's file couldn't be replaced ({replace}; putting the old version back also \
+         failed ({undo}), it is at {})",
+        .old.display()
+    )]
+    RollbackFailed {
+        replace: String,
+        undo: String,
+        old: PathBuf,
+    },
     #[error("the new version couldn't be started ({0})")]
     Start(String),
 }
@@ -63,10 +75,11 @@ fn swap_in_with(
         // holds nothing, so say where the old one is.
         return Err(match rename(&old, exe) {
             Ok(()) => replace(error),
-            Err(undo) => InstallError::Replace(format!(
-                "{error}; putting the old version back also failed ({undo}), it is at {}",
-                old.display()
-            )),
+            Err(undo) => InstallError::RollbackFailed {
+                replace: error.to_string(),
+                undo: undo.to_string(),
+                old,
+            },
         });
     }
     Ok(())
@@ -223,13 +236,20 @@ mod tests {
                 Err(std::io::Error::other("locked"))
             }
         };
-        let Err(InstallError::Replace(reason)) = swap_in_with(&exe, &staged, rename) else {
-            panic!("the swap should fail");
-        };
+        let error = swap_in_with(&exe, &staged, rename).unwrap_err();
         assert_eq!(
-            reason,
+            error,
+            InstallError::RollbackFailed {
+                replace: "locked".to_owned(),
+                undo: "locked".to_owned(),
+                old: old_path(&exe),
+            }
+        );
+        assert_eq!(
+            error.to_string(),
             format!(
-                "locked; putting the old version back also failed (locked), it is at {}",
+                "the app's file couldn't be replaced (locked; putting the old version back also \
+                 failed (locked), it is at {})",
                 old_path(&exe).display()
             )
         );
