@@ -44,7 +44,7 @@ impl Default for Tools {
     }
 }
 
-/// "1 formation" or "3 formations".
+/// The state of the probe formation screen for one settings file.
 pub struct FormationFlow {
     pub entry: SettingsFileEntry,
     /// The account's label, when it has one.

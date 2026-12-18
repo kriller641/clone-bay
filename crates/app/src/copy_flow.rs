@@ -572,6 +572,7 @@ impl CopyFlow {
                     CHECK_LOST
                 };
                 self.stage = Stage::Done(Err(why.to_owned()));
+                self.eve_closed_confirmed = false;
                 return;
             }
         };

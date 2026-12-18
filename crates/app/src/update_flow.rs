@@ -314,7 +314,6 @@ impl UpdateFlow {
     }
 }
 
-/// A size as megabytes with one decimal: `3.2 MB`.
 #[cfg(test)]
 mod tests {
     use std::fs;

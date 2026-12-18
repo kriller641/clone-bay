@@ -305,6 +305,7 @@ pub fn tally(rows: &[Row]) -> String {
     text
 }
 
+/// The text with its first letter in upper case, for the start of a sentence.
 pub fn capitalise(text: &str) -> String {
     let mut chars = text.chars();
     match chars.next() {
