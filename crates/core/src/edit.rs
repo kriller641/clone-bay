@@ -26,8 +26,6 @@ pub enum Kind {
     Flag,
     /// A whole number within a range.
     Whole { min: i64, max: i64 },
-    /// One of a fixed list of whole numbers, each with a label.
-    Choice(&'static [(i64, &'static str)]),
     /// A number within a range, which may have a fractional part.
     Number { min: f64, max: f64 },
     /// A distance in metres for each kind of object, keyed by type ID.
@@ -103,16 +101,6 @@ const fn sound(id: &'static str, label: &'static str, keys: &'static [&'static s
     }
 }
 
-const WARP_DISTANCES: &[(i64, &str)] = &[
-    (0, "0 km"),
-    (10_000, "10 km"),
-    (20_000, "20 km"),
-    (30_000, "30 km"),
-    (50_000, "50 km"),
-    (70_000, "70 km"),
-    (100_000, "100 km"),
-];
-
 const GAMEPLAY: &str = "Gameplay";
 const CAMERA: &str = "Camera";
 const GRAPHICS: &str = "Effects in space";
@@ -131,14 +119,12 @@ const AUTOPILOT: &str = "Autopilot";
 /// isn't offered, and a file holding it shows the setting as not editable.
 const ROUTE_TYPES: &[(&str, &str)] = &[("shortest", "Shortest"), ("safe", "Prefer safer")];
 
+/// `ui.defaultwarpto` in the account file is not the warp-to distance,
+/// despite its name: it is a leftover overview preset name, and changing
+/// the distance in game (tested 2026-12-18) never writes it. The distance
+/// lives only in the character file, `ui.defaultTypeWarpToDist`, edited as
+/// "Warp to" under "Default distances".
 const ACCOUNT_SETTINGS: &[Setting] = &[
-    ui(
-        "default_warp_to",
-        GAMEPLAY,
-        "Default warp-to distance",
-        &["defaultwarpto"],
-        Kind::Choice(WARP_DISTANCES),
-    ),
     ui(
         "auto_target_back",
         GAMEPLAY,
@@ -674,7 +660,7 @@ fn content(kind: Kind, value: &Value) -> Option<Content> {
     match (kind, value) {
         (Kind::Bool, Value::Bool(on)) => Some(Content::Switch(*on)),
         (Kind::Flag, Value::Int(n @ (0 | 1))) => Some(Content::Switch(*n == 1)),
-        (Kind::Whole { .. } | Kind::Choice(_), Value::Int(n)) => Some(Content::Whole(*n)),
+        (Kind::Whole { .. }, Value::Int(n)) => Some(Content::Whole(*n)),
         (Kind::Number { .. }, Value::Float(x)) if x.is_finite() => Some(Content::Number(*x)),
         // The game stores some of these as whole numbers when they are whole.
         (Kind::Number { .. }, Value::Int(n)) => Some(Content::Number(*n as f64)),
@@ -805,11 +791,6 @@ fn new_value(
         (Kind::Bool, Content::Switch(on)) => Ok(Value::Bool(*on)),
         (Kind::Flag, Content::Switch(on)) => Ok(Value::Int(i64::from(*on))),
         (Kind::Whole { min, max }, Content::Whole(n)) if (min..=max).contains(n) => {
-            Ok(Value::Int(*n))
-        }
-        (Kind::Choice(options), Content::Whole(n))
-            if options.iter().any(|(value, _)| value == n) =>
-        {
             Ok(Value::Int(*n))
         }
         (Kind::Number { min, max }, Content::Number(x)) if (min..=max).contains(x) => {

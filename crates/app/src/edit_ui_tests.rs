@@ -524,9 +524,9 @@ fn a_damaged_file_cannot_be_edited() {
 fn each_kind_of_setting_gets_its_own_control() {
     let dir = profile();
     let mut ui = edit_screen(dir.path(), EveStatus::NotRunning, "1");
-    // 38 settings: 3 stored, 1 unreadable, 34 not stored. All but the scan
+    // 37 settings: 3 stored, 1 unreadable, 33 not stored. All but the scan
     // filters, which say "none" instead, carry the note.
-    assert_eq!(ui.get_all_by_label(NOT_STORED).count(), 33);
+    assert_eq!(ui.get_all_by_label(NOT_STORED).count(), 32);
     // Numbers are typed into plain boxes: eleven of them (two gameplay
     // numbers, the scan range and angle, and seven readable sound levels)
     // and "auto target back". The
@@ -535,47 +535,17 @@ fn each_kind_of_setting_gets_its_own_control() {
     assert_eq!(ui.query_all_by_role(Role::Slider).count(), 0);
     assert_eq!(ui.query_all_by_role(Role::SpinButton).count(), 0);
     assert_eq!(ui.get_all_by_role(Role::TextInput).count(), 12);
-    // The warp-to distance and the scan preset.
-    assert_eq!(ui.get_all_by_role(Role::ComboBox).count(), 2);
-    ui.get_by_value("0 km");
+    // The scan preset.
+    assert_eq!(ui.get_all_by_role(Role::ComboBox).count(), 1);
     assert!(!shows(&ui, "0 changes not saved"));
 
     // Once a control has been used, its "not stored" note goes.
     click(&mut ui, "Trails");
-    assert_eq!(ui.get_all_by_label(NOT_STORED).count(), 32);
+    assert_eq!(ui.get_all_by_label(NOT_STORED).count(), 31);
     // The asteroid field effects are tick boxes like the other effects.
     click(&mut ui, "God rays");
-    assert_eq!(ui.get_all_by_label(NOT_STORED).count(), 31);
+    assert_eq!(ui.get_all_by_label(NOT_STORED).count(), 30);
     ui.get_by_label("2 changes not saved");
-}
-
-#[test]
-fn the_drop_down_changes_the_setting() {
-    let dir = profile();
-    let mut ui = edit_screen(dir.path(), EveStatus::NotRunning, "1");
-    let drop_down = ui.get_by_value("0 km").rect().center();
-    click_at(&mut ui, drop_down);
-    click(&mut ui, "30 km");
-    let row = |ui: &Ui| {
-        let rows = &flow(ui).rows;
-        rows.iter()
-            .find(|row| row.setting.id == "default_warp_to")
-            .cloned()
-            .unwrap()
-    };
-    assert_eq!(row(&ui).draft, Some(Content::Whole(30_000)));
-    assert!(row(&ui).touched);
-    ui.get_by_label("1 change not saved");
-    save(&mut ui);
-    assert_eq!(
-        on_disk(
-            dir.path(),
-            "core_user_1.dat",
-            FileKind::Account,
-            "default_warp_to"
-        ),
-        Reading::Stored(Content::Whole(30_000))
-    );
 }
 
 #[test]

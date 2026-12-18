@@ -153,10 +153,6 @@ fn setting_row(ui: &mut egui::Ui, row: &mut Row, names: &NameBook) -> Option<(u6
                         _ => false,
                     }
                 }
-                (Kind::Choice(options), Content::Whole(n)) => {
-                    name(ui, label);
-                    choice(ui, row.setting.id, options, n)
-                }
                 (Kind::Word(options), Content::Word(chosen)) => {
                     name(ui, label);
                     word_choice(ui, row.setting.id, options, chosen)
@@ -257,23 +253,6 @@ fn name(ui: &mut egui::Ui, label: &str) {
         ui.set_min_width(NAME_WIDTH);
         ui.label(label);
     });
-}
-
-/// A drop-down of fixed choices. Returns whether the choice changed.
-fn choice(ui: &mut egui::Ui, id: &str, options: &[(i64, &str)], current: &mut i64) -> bool {
-    let shown = options
-        .iter()
-        .find(|(value, _)| value == current)
-        .map_or_else(|| current.to_string(), |(_, label)| (*label).to_owned());
-    let mut changed = false;
-    egui::ComboBox::from_id_salt(id)
-        .selected_text(shown)
-        .show_ui(ui, |ui| {
-            for (value, label) in options {
-                changed |= ui.selectable_value(current, *value, *label).changed();
-            }
-        });
-    changed
 }
 
 /// A drop-down of fixed words. Returns whether the choice changed.

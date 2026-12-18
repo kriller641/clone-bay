@@ -119,7 +119,6 @@ fn starting_value(kind: Kind) -> Content {
     match kind {
         Kind::Bool | Kind::Flag => Content::Switch(false),
         Kind::Whole { min, .. } => Content::Whole(min),
-        Kind::Choice(options) => Content::Whole(options.first().map_or(0, |(value, _)| *value)),
         Kind::Number { min, .. } => Content::Number(min),
         Kind::Distances { .. } => Content::Distances(Vec::new()),
         Kind::Word(options) => {

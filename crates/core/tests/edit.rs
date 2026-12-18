@@ -140,7 +140,6 @@ fn the_setting_lists_are_well_formed() {
             match setting.kind {
                 Kind::Whole { min, max } => assert!(min < max),
                 Kind::Number { min, max } => assert!(min < max),
-                Kind::Choice(options) => assert!(options.len() > 1),
                 Kind::Distances { min, max } => assert!(0 <= min && min < max),
                 Kind::Word(options) => assert!(options.len() > 1),
                 Kind::Scaled {
@@ -156,10 +155,6 @@ fn the_setting_lists_are_well_formed() {
 fn each_kind_of_setting_is_read_from_its_stored_form() {
     let root = account();
     let account = FileKind::Account;
-    assert_eq!(
-        reading(&root, account, "default_warp_to"),
-        Reading::Stored(Content::Whole(0))
-    );
     assert_eq!(
         reading(&root, account, "auto_target_back"),
         Reading::Stored(Content::Whole(2))
@@ -500,8 +495,6 @@ fn values_outside_what_a_setting_allows_are_refused() {
     let account = FileKind::Account;
     refused(account, &root, "auto_target_back", Content::Whole(-1));
     refused(account, &root, "auto_target_back", Content::Whole(6));
-    refused(account, &root, "default_warp_to", Content::Whole(15_000));
-    refused(account, &root, "default_warp_to", Content::Whole(-10_000));
     refused(account, &root, "window_transparency", Content::Number(1.01));
     refused(
         account,
@@ -566,15 +559,29 @@ fn values_outside_what_a_setting_allows_are_refused() {
         )
         .is_ok());
     }
-    assert!(apply(
-        &root,
-        account,
-        &[change("default_warp_to", Content::Whole(100_000))],
-        &now()
-    )
-    .is_ok());
     let edge = Content::Distances(vec![(0, 500), (5, 1_000_000)]);
     assert!(apply(&character, kind, &[change("orbit_distances", edge)], &now()).is_ok());
+}
+
+#[test]
+fn the_account_files_defaultwarpto_is_never_offered() {
+    // It isn't the warp-to distance (see `ACCOUNT_SETTINGS`); that is the
+    // character file's `defaultTypeWarpToDist`.
+    for kind in [FileKind::Account, FileKind::Character] {
+        for setting in settings_for(kind) {
+            assert!(
+                !setting
+                    .keys
+                    .iter()
+                    .any(|key| key.eq_ignore_ascii_case("defaultwarpto")),
+                "{}",
+                setting.id
+            );
+        }
+    }
+    assert!(settings_for(FileKind::Character)
+        .iter()
+        .any(|setting| setting.keys.contains(&"defaultTypeWarpToDist")));
 }
 
 #[test]
