@@ -22,9 +22,8 @@ pub enum Request {
     Close,
 }
 
-/// The picture of the formation fills the room under the list, within
-/// these sizes.
-/// How much of the room under the list the picture takes, each way.
+/// How much of the room under the list the picture takes, each way, within
+/// the sizes below.
 const VIEW_SHARE: f32 = 0.9;
 const VIEW_MIN_HEIGHT: f32 = 180.0;
 const VIEW_MAX_HEIGHT: f32 = 900.0;

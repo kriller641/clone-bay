@@ -31,6 +31,11 @@ pub fn parse(mut args: impl Iterator<Item = OsString>) -> Launch {
             updated_from: args.next().and_then(|version| version.into_string().ok()),
             folder: args.next().map(PathBuf::from),
         },
+        // An option this app doesn't have (`--help`, say) is not a folder.
+        Some(other) if other.starts_with("--") => Launch::Open {
+            updated_from: None,
+            folder: None,
+        },
         _ => Launch::Open {
             updated_from: None,
             folder: first.map(PathBuf::from),
@@ -56,6 +61,12 @@ mod tests {
             updated_from: updated_from.map(str::to_owned),
             folder: folder.map(PathBuf::from),
         }
+    }
+
+    #[test]
+    fn an_unknown_option_is_not_taken_for_a_folder() {
+        assert_eq!(parsed(&["--help"]), open(None, None));
+        assert_eq!(parsed(&["-folder"]), open(None, Some("-folder")));
     }
 
     #[test]

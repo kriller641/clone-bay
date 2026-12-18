@@ -661,7 +661,7 @@ impl App {
             ui.horizontal(|ui| {
                 ui.label(tally(&self.state.rows));
                 ui.separator();
-                ui.weak("Files are only changed when you copy or save, and are backed up first.");
+                ui.weak("Files are only changed when you copy, save or restore, and are backed up first.");
                 if let Some(note) = self.state.names_note() {
                     ui.separator();
                     ui.weak(note);

@@ -29,6 +29,8 @@ def rows(path):
 
 
 def main():
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
     folder = sys.argv[1]
     build = next(rows(os.path.join(folder, "_sde.jsonl")))
     groups = {g["_key"]: g for g in rows(os.path.join(folder, "groups.jsonl"))}
@@ -52,4 +54,5 @@ def main():
     print("%s: %s" % (OUT, ", ".join("%d %s" % (n, what) for what, n in counts.items())))
 
 
-main()
+if __name__ == "__main__":
+    main()

@@ -70,16 +70,7 @@ impl NameBook {
     }
 
     pub fn set_character(&mut self, id: u64, name: CharacterName) {
-        let name = match name {
-            CharacterName::Known(name) => match clean(&name) {
-                // An empty name isn't a name. Recording it as a miss stops
-                // the same ID being asked about over and over.
-                name if name.is_empty() => CharacterName::NotFound,
-                name => CharacterName::Known(name),
-            },
-            CharacterName::NotFound => CharacterName::NotFound,
-        };
-        self.characters.insert(id, name);
+        self.characters.insert(id, cleaned(name));
     }
 
     /// The name of a kind of item, when it is known.
@@ -96,14 +87,7 @@ impl NameBook {
     }
 
     pub fn set_item_type(&mut self, id: u64, name: CharacterName) {
-        let name = match name {
-            CharacterName::Known(name) => match clean(&name) {
-                name if name.is_empty() => CharacterName::NotFound,
-                name => CharacterName::Known(name),
-            },
-            CharacterName::NotFound => CharacterName::NotFound,
-        };
-        self.item_types.insert(id, name);
+        self.item_types.insert(id, cleaned(name));
     }
 
     /// The label the user gave an account, if any.
@@ -214,6 +198,18 @@ impl NameBook {
     /// cut can leave half a file or an empty one.
     pub fn save(&self, path: &Path) -> io::Result<()> {
         app_file::replace(path, &self.to_text())
+    }
+}
+
+/// A looked-up name made safe to record. An empty name isn't a name:
+/// recording it as a miss stops the same ID being asked about over and over.
+fn cleaned(name: CharacterName) -> CharacterName {
+    match name {
+        CharacterName::Known(name) => match clean(&name) {
+            name if name.is_empty() => CharacterName::NotFound,
+            name => CharacterName::Known(name),
+        },
+        CharacterName::NotFound => CharacterName::NotFound,
     }
 }
 
@@ -719,7 +715,6 @@ mod tests {
         assert!(matches!(&found[1], (196_379_789, CharacterName::Known(name)) if !name.is_empty()));
     }
 
-    // Written with the "mark as main" feature and not yet run when committed.
     #[test]
     fn one_main_character_and_one_main_account_are_remembered() {
         let mut book = NameBook::default();

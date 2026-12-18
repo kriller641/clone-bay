@@ -41,7 +41,7 @@ show how to check that your download matches.
 
 Install [Rust](https://rustup.rs) and the Visual Studio C++ build tools, then:
 
-    cargo build --release -p clone-bay
+    cargo build --release --locked -p clone-bay
 
 ## Credits
 

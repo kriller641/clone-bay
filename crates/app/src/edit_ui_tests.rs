@@ -578,10 +578,6 @@ fn the_drop_down_changes_the_setting() {
     );
 }
 
-// The test that dragged a distance box was removed with the dragging:
-// distances are typed only. What may be typed is tested with `parse_distance` in
-// `edit_view.rs`.
-
 #[test]
 fn type_names_learned_on_the_edit_screen_are_saved() {
     let dir = profile();

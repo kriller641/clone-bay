@@ -409,10 +409,6 @@ fn probes_can_be_added_up_to_eight_and_removed() {
     );
 }
 
-// The test that dragged a coordinate box was removed with the dragging:
-// positions are typed only.
-// What may be typed is tested with `parse_km` in `formation_view.rs`.
-
 #[test]
 fn another_formation_can_be_made_the_one_in_use() {
     let dir = profile();
@@ -737,7 +733,6 @@ fn directions_are_named_by_compass_point() {
     assert!(!shows(&ui, "X") && !shows(&ui, "Y (up)") && !shows(&ui, "Z"));
 }
 
-// Written with the turnable picture and not yet run when committed.
 #[test]
 fn the_view_buttons_turn_the_picture() {
     use crate::viewer::Camera;
@@ -777,7 +772,6 @@ fn a_probe_number_picks_the_probe_out_and_lets_it_go_again() {
     assert!(!flow(&ui).is_dirty());
 }
 
-// Written with the arrow buttons and not yet run when committed.
 #[test]
 fn the_arrows_beside_a_position_move_the_probe_fifty_kilometres() {
     use crate::formation_view::{LEFT_ARROW, RIGHT_ARROW};

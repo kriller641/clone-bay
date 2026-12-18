@@ -73,13 +73,12 @@ impl Row {
         let Some(Content::Filters(filters)) = &mut self.draft else {
             return;
         };
-        let highest = held
+        let used: Vec<i64> = held
             .iter()
             .chain(filters.iter())
             .map(|filter| filter.id)
-            .max()
-            .unwrap_or(0);
-        let id = highest.max(0) + 1;
+            .collect();
+        let id = next_filter_id(&used);
         filters.push(ScanFilter {
             id,
             name: NEW_FILTER_NAME.to_owned(),
@@ -461,6 +460,16 @@ pub fn parse_decimal(text: &str, min: f64, max: f64) -> Option<f64> {
         .filter(|x: &f64| x.is_finite() && (min..=max).contains(x))
 }
 
+/// The ID for a new scan filter: above every ID in `used`, unless that
+/// would overflow (a file can hold any number); then the lowest free
+/// positive one.
+fn next_filter_id(used: &[i64]) -> i64 {
+    let highest = used.iter().copied().max().unwrap_or(0).max(0);
+    highest
+        .checked_add(1)
+        .unwrap_or_else(|| (1..i64::MAX).find(|id| !used.contains(id)).unwrap_or(1))
+}
+
 /// A number setting as shown in its box: up to three decimal places,
 /// without trailing zeros.
 pub fn format_decimal(x: f64) -> String {
@@ -517,7 +526,14 @@ mod tests {
 
     use super::*;
 
-    // Written with the typing-only distance box and not yet run when committed.
+    #[test]
+    fn a_new_filter_id_is_above_the_rest_unless_that_would_overflow() {
+        assert_eq!(next_filter_id(&[]), 1);
+        assert_eq!(next_filter_id(&[-5]), 1);
+        assert_eq!(next_filter_id(&[3, 7]), 8);
+        assert_eq!(next_filter_id(&[i64::MAX, 1, 2]), 3);
+    }
+
     #[test]
     fn typed_distances_must_be_whole_metres_within_the_limits() {
         assert_eq!(parse_distance("500", 500, 1_000_000), Some(500));

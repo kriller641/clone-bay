@@ -57,7 +57,6 @@ pub struct Probe {
 }
 
 impl Probe {
-    /// A probe at a position given in kilometres, with a range in AU.
     /// How far the probe is from the centre, in metres.
     pub fn distance(&self) -> f64 {
         (self.x * self.x + self.y * self.y + self.z * self.z).sqrt()
@@ -86,6 +85,7 @@ impl Probe {
         true
     }
 
+    /// A probe at a position given in kilometres, with a range in AU.
     pub fn at_km(x: f64, y: f64, z: f64, range_au: f64) -> Self {
         Self {
             x: x * KM,
@@ -457,7 +457,15 @@ impl Formations {
             .iter()
             .map(|formation| formation.id)
             .max()
-            .map_or(1, |max| max + 1)
+            .map_or(1, |max| {
+                // Above every ID in use, unless that would overflow (a file
+                // can hold any number); then the lowest free positive one.
+                max.checked_add(1).unwrap_or_else(|| {
+                    (1..i64::MAX)
+                        .find(|id| self.get(*id).is_none())
+                        .unwrap_or(1)
+                })
+            })
     }
 
     /// Adds a formation with a fresh ID and returns that ID.

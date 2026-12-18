@@ -456,7 +456,6 @@ mod tests {
         assert_eq!(compare_names(Some("b"), Some("A")), Ordering::Greater);
     }
 
-    // Written with the "mark as main" feature and not yet run when committed.
     #[test]
     fn mains_go_to_the_top_and_are_labelled() {
         let rows = sample();

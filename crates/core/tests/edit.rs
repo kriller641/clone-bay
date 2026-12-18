@@ -1079,7 +1079,6 @@ fn verification_notices_an_empty_section_going_missing() {
     assert_eq!(verify(&data, &original, kind, &changes, &now()), Ok(()));
 }
 
-// Written with the distance limits and not yet run when committed.
 #[test]
 fn each_distance_list_has_its_own_limits() {
     let kind = FileKind::Character;

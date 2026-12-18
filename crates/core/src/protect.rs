@@ -3,9 +3,8 @@
 //!
 //! Most are keyed by the target's own ship and module item IDs, so copying
 //! the source's would wipe the target's. The chat channel list is protected
-//! too: a copy leaves each character in the channels
-//! it was in. They are never copied and never
-//! merged: the target keeps exactly what it had, including nothing.
+//! too: a copy never replaces the channels a character is in, though the
+//! user can choose channels to add (see `groups`).
 
 use std::borrow::Cow;
 

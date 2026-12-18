@@ -52,8 +52,8 @@ impl Camera {
 
     /// Turns the view by a drag of `(dx, dy)` pixels. Dragging right turns
     /// the scene the way a globe turns when its near side is pushed right;
-    /// dragging down tips it towards the viewer,
-    /// between level and straight down.
+    /// dragging down tips it towards the viewer, between level and straight
+    /// down.
     pub fn orbit(&mut self, dx: f32, dy: f32) {
         self.yaw = (self.yaw + dx * Self::TURN_SPEED).rem_euclid(std::f32::consts::TAU);
         self.pitch = (self.pitch + dy * Self::TURN_SPEED).clamp(0.0, std::f32::consts::FRAC_PI_2);
@@ -375,7 +375,6 @@ fn ground(painter: &egui::Painter, scene: &Scene, reach: f64) {
 
 #[cfg(test)]
 mod tests {
-    // Written with the viewer and not yet run when committed.
     use super::*;
 
     fn close(a: (f64, f64, f64), b: (f64, f64, f64)) -> bool {

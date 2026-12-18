@@ -40,6 +40,8 @@ def clean(name):
 
 
 def main():
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
     folder = sys.argv[1]
     build = next(rows(os.path.join(folder, "_sde.jsonl")))
     categories = {c["_key"]: clean(c["name"]["en"])
@@ -63,4 +65,5 @@ def main():
     print("%s: %d groups, %d of them published" % (OUT, len(found), shown))
 
 
-main()
+if __name__ == "__main__":
+    main()

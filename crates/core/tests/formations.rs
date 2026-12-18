@@ -728,7 +728,6 @@ fn every_preset_is_eight_balanced_probes_the_game_accepts() {
     assert_eq!(formations.validate(), Ok(()));
     let labels: std::collections::BTreeSet<&str> = Preset::ALL.iter().map(|p| p.label()).collect();
     assert_eq!(labels.len(), Preset::ALL.len());
-    // Written with the blank preset and not yet run when committed.
     assert_eq!(Preset::ALL[0], Preset::Blank);
     assert_eq!(Preset::Blank.label(), "Blank");
     assert_eq!(
@@ -797,6 +796,22 @@ fn a_formation_numbered_zero_is_as_good_as_any_other() {
     assert_eq!(formations.list()[0].id, 0);
     assert_eq!(formations.validate(), Ok(()));
     assert_eq!(formations.next_id(), 1);
+}
+
+#[test]
+fn a_formation_numbered_as_high_as_can_be_still_leaves_room_for_a_new_one() {
+    let stored = dict(&[
+        (
+            Value::Int(i64::MAX),
+            formation_value(b("top"), &[probe_value(0.0, 0.0, 0.0, AU)]),
+        ),
+        (
+            Value::Int(1),
+            formation_value(b("one"), &[probe_value(0.0, 0.0, 0.0, AU)]),
+        ),
+    ]);
+    let formations = read(&account_with(Some(stored), None)).unwrap();
+    assert_eq!(formations.next_id(), 2);
 }
 
 fn positions_km(formation: &Formation) -> Vec<(f64, f64, f64)> {
