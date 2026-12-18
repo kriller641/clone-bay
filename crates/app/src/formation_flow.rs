@@ -521,8 +521,6 @@ pub fn parse_km(text: &str) -> Option<f64> {
     (km.is_finite() && (km * KM).abs() <= MAX_OFFSET).then_some(km)
 }
 
-/// Reads a distance from the centre typed by the user: kilometres, written
-/// like a position, from a metre up to as far as a probe can be placed.
 /// A step back or forward through the changes made so far.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
@@ -530,6 +528,8 @@ pub enum Step {
     Redo,
 }
 
+/// Reads a distance from the centre typed by the user: kilometres, written
+/// like a position, from a metre up to as far as a probe can be placed.
 /// Nothing nearer is taken, because a probe moved onto the centre would lose
 /// the direction it lies in (and "0" is on the way to typing "0.5").
 pub fn parse_distance_km(text: &str) -> Option<f64> {
