@@ -13,11 +13,11 @@ use thiserror::Error;
 use crate::discovery::file_name;
 use crate::inspect::{decode_settings, read_settings_bytes};
 use crate::platform::EveStatus;
-use crate::safe_write::{BackupSession, Fingerprint, WriteError};
+use crate::safe_write::{BackupSession, Fingerprint, WriteError, BACKUPS_FOLDER};
 
 /// Folders inside a profile folder that hold one folder per backup: this
 /// app's, then the one builds from before its rename used.
-const BACKUP_ROOTS: [&str; 2] = ["clone-bay-backups", "eve-settings-backups"];
+const BACKUP_ROOTS: [&str; 2] = [BACKUPS_FOLDER, "eve-settings-backups"];
 
 /// The start of the name of the folders the earliest builds made directly
 /// in the profile folder, one per change.
@@ -109,6 +109,18 @@ pub fn list_backups(file: &Path) -> Vec<Backup> {
         (b.taken, b_repeat, &b.path).cmp(&(a.taken, a_repeat, &a.path))
     });
     backups.into_iter().map(|(_, backup)| backup).collect()
+}
+
+/// Whether `folder` is, or is inside, a folder of backups in any layout
+/// this app has used. Its files are backups, never settings to change.
+pub fn is_backup_folder(folder: &Path) -> bool {
+    folder.ancestors().any(|folder| {
+        let name = folder
+            .file_name()
+            .map(|name| name.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        BACKUP_ROOTS.contains(&name.as_str()) || name.starts_with(OLDEST_LAYOUT_PREFIX)
+    })
 }
 
 /// The folder inside a profile folder that every backup goes in now.

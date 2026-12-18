@@ -702,6 +702,28 @@ mod tests {
     }
 
     #[test]
+    fn a_backup_folder_is_refused_with_a_plain_reason() {
+        let root = tempfile::tempdir().unwrap();
+        let run = root
+            .path()
+            .join("settings_Default")
+            .join("clone-bay-backups")
+            .join("20261031-120000");
+        std::fs::create_dir_all(&run).unwrap();
+        std::fs::write(
+            run.join("core_char_1.dat"),
+            crate::state::test_support::SMALL_SETTINGS,
+        )
+        .unwrap();
+        let harness = harness(&run);
+        assert!(harness.state().state.rows.is_empty());
+        harness.get_by_label(
+            "This is a Clone Bay backup folder, and backups can't be changed here. Open the \
+             profile folder it belongs to, and use Restore to bring a backup back",
+        );
+    }
+
+    #[test]
     fn with_no_settings_found_it_asks_for_a_folder() {
         let empty = tempfile::tempdir().unwrap();
         let harness = harness(empty.path());

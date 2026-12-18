@@ -19,7 +19,7 @@ use crate::discovery::file_name;
 use crate::inspect::{read_settings_bytes, InspectError};
 
 /// The folder inside a profile folder that holds every backup.
-const BACKUPS_FOLDER: &str = "clone-bay-backups";
+pub(crate) const BACKUPS_FOLDER: &str = "clone-bay-backups";
 const TEMP_SUFFIX: &str = ".clone-bay.tmp";
 
 /// A SHA-256 of a file's contents, used to tell whether it has changed.

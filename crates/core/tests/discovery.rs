@@ -136,7 +136,9 @@ fn a_missing_folder_is_an_error_that_names_it() {
         list_settings_files(&missing).map(|_| ()),
         locate_profiles(&missing).map(|_| ()),
     ] {
-        let DiscoveryError::ReadFolder { path, .. } = result.unwrap_err();
+        let DiscoveryError::ReadFolder { path, .. } = result.unwrap_err() else {
+            panic!("not a read error");
+        };
         assert_eq!(path, missing);
     }
     let message = find_profiles(&missing).unwrap_err().to_string();
@@ -184,6 +186,41 @@ fn locating_works_from_the_root_an_install_or_a_profile() {
         )]
     );
     assert_eq!(locate_profiles(&profile).unwrap()[0].path, profile);
+}
+
+#[test]
+fn a_clone_bay_backup_folder_is_refused_however_it_is_reached() {
+    let root = eve_root();
+    let profile = root
+        .path()
+        .join("c_eve_sharedcache_tq_tranquility")
+        .join("settings_Default");
+    let backups = profile.join("clone-bay-backups");
+    let run = backups.join("20261031-120000");
+    touch(&run.join("core_char_1.dat"), b"x");
+    let older = profile.join("eve-settings-backups").join("20261001-100000");
+    touch(&older.join("core_char_1.dat"), b"x");
+    let oldest = profile.join("eve-settings-backup-20260901-090000");
+    touch(&oldest.join("core_char_1.dat"), b"x");
+    for folder in [&run, &backups, &older, &oldest, &run.join("Nested")] {
+        assert!(
+            matches!(locate_profiles(folder), Err(DiscoveryError::BackupFolder)),
+            "{folder:?}"
+        );
+    }
+    // Case doesn't matter on Windows.
+    let shouting = profile.join("CLONE-BAY-BACKUPS").join("20261031-120001");
+    assert!(matches!(
+        locate_profiles(&shouting),
+        Err(DiscoveryError::BackupFolder)
+    ));
+    // The profile itself, with its backups inside, is fine.
+    assert_eq!(locate_profiles(&profile).unwrap()[0].path, profile);
+    assert_eq!(
+        DiscoveryError::BackupFolder.to_string(),
+        "this is a Clone Bay backup folder, and backups can't be changed here. Open the \
+         profile folder it belongs to, and use Restore to bring a backup back"
+    );
 }
 
 #[test]

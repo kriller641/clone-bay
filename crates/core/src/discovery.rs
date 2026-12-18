@@ -11,6 +11,8 @@ use std::time::SystemTime;
 
 use thiserror::Error;
 
+use crate::restore::is_backup_folder;
+
 const PROFILE_PREFIX: &str = "settings_";
 const CHARACTER_PREFIX: &str = "core_char_";
 const ACCOUNT_PREFIX: &str = "core_user_";
@@ -25,6 +27,11 @@ pub enum DiscoveryError {
         #[source]
         source: io::Error,
     },
+    #[error(
+        "this is a Clone Bay backup folder, and backups can't be changed here. Open the profile \
+         folder it belongs to, and use Restore to bring a backup back"
+    )]
+    BackupFolder,
 }
 
 /// One settings profile: a `settings_*` folder inside an install folder.
@@ -117,7 +124,9 @@ pub fn find_profiles(eve_root: &Path) -> Result<Vec<Profile>, DiscoveryError> {
             continue;
         };
         for (folder, path) in folders {
-            if let Some(name) = strip_prefix_ignore_case(&folder, PROFILE_PREFIX) {
+            let profile = strip_prefix_ignore_case(&folder, PROFILE_PREFIX)
+                .filter(|_| !is_backup_folder(&path));
+            if let Some(name) = profile {
                 profiles.push(Profile {
                     install: install.clone(),
                     name: name.to_owned(),
@@ -133,7 +142,13 @@ pub fn find_profiles(eve_root: &Path) -> Result<Vec<Profile>, DiscoveryError> {
 /// The profiles at a folder the user pointed the app at, whatever level of
 /// the layout it is: a profile folder itself, an install folder, or the EVE
 /// root.
+///
+/// A folder of backups is refused, however it is reached: its files are
+/// copies to restore from, and changing them would change the backups.
 pub fn locate_profiles(folder: &Path) -> Result<Vec<Profile>, DiscoveryError> {
+    if is_backup_folder(folder) {
+        return Err(DiscoveryError::BackupFolder);
+    }
     if !list_settings_files(folder)?.is_empty() {
         return Ok(vec![profile_for(folder_name(folder.parent()), folder)]);
     }
