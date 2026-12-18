@@ -5,8 +5,8 @@ use clone_bay_core::discovery::SettingsFileEntry;
 use clone_bay_core::edit::timestamp_now;
 use clone_bay_core::formation_share;
 use clone_bay_core::formations::{
-    open_file, save, Formation, FormationError, Formations, Preset, Probe, View, DEFAULT_RANGE, KM,
-    MAX_OFFSET, MAX_PROBES, MIN_DISTANCE,
+    open_file, save, Formation, FormationError, Formations, Preset, Probe, View, AU, DEFAULT_RANGE,
+    KM, MAX_OFFSET, MAX_PROBES, MIN_DISTANCE, RANGE_OPTIONS,
 };
 use clone_bay_core::safe_write::Fingerprint;
 
@@ -438,6 +438,48 @@ impl FormationFlow {
     }
 }
 
+/// A scan range in metres, the way the game shows it.
+pub fn range_label(range: f64) -> String {
+    match RANGE_OPTIONS.iter().find(|option| *option * AU == range) {
+        Some(option) => format!("{option} AU"),
+        None => format!("{:.3} AU (not a range the game offers)", range / AU),
+    }
+}
+
+/// One line about whether a formation will launch where it is drawn.
+pub fn balance_note(formation: &Formation) -> String {
+    if formation.is_balanced() {
+        "Launches exactly as drawn.".to_owned()
+    } else {
+        format!(
+            "The game centres a formation on its probes' average position, so this one will \
+             launch shifted by {:.0} km.",
+            formation.launch_shift() / KM
+        )
+    }
+}
+
+/// Applies a position typed into a coordinate's box, in km. Only a value
+/// that differs from the stored one is written back, so untouched positions
+/// keep every digit they were stored with. Returns whether it changed
+/// anything, which counts as typing for Undo.
+pub fn type_coordinate(coordinate: &mut f64, km: f64) -> bool {
+    if km * KM == *coordinate {
+        return false;
+    }
+    *coordinate = km * KM;
+    true
+}
+
+/// Applies a distance typed into a probe's distance box, in km, moving the
+/// probe straight towards or away from the centre. `shown` is what the box
+/// showed: only a distance that differs from it moves the probe, so the
+/// rounding of the shown value never nudges it. Returns whether the probe
+/// moved, which counts as typing for Undo.
+pub fn type_distance(probe: &mut Probe, km: f64, shown: &str) -> bool {
+    format_km(km) != shown && probe.set_distance(km * KM)
+}
+
 /// How far one click of an arrow beside a coordinate moves the probe.
 pub const NUDGE: f64 = 50.0 * KM;
 
@@ -539,6 +581,50 @@ pub fn parse_distance_km(text: &str) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ranges_are_labelled_the_way_the_game_shows_them() {
+        assert_eq!(range_label(0.25 * AU), "0.25 AU");
+        assert_eq!(range_label(32.0 * AU), "32 AU");
+        assert_eq!(
+            range_label(3.0 * AU),
+            "3.000 AU (not a range the game offers)"
+        );
+    }
+
+    #[test]
+    fn the_balance_note_says_how_far_a_formation_will_shift() {
+        let centred = Formation::new(1, "f", vec![Probe::at_km(0.0, 0.0, 0.0, 1.0)]);
+        assert_eq!(balance_note(&centred), "Launches exactly as drawn.");
+        let off = Formation::new(1, "f", vec![Probe::at_km(300.0, 400.0, 0.0, 1.0)]);
+        assert!(
+            balance_note(&off).ends_with("launch shifted by 500 km."),
+            "{}",
+            balance_note(&off)
+        );
+    }
+
+    #[test]
+    fn a_typed_position_is_written_only_when_it_differs() {
+        let mut coordinate = 1234.5678;
+        assert!(!type_coordinate(&mut coordinate, 1.2345678));
+        assert_eq!(coordinate, 1234.5678);
+        assert!(type_coordinate(&mut coordinate, 2.0));
+        assert_eq!(coordinate, 2.0 * KM);
+    }
+
+    #[test]
+    fn a_typed_distance_moves_the_probe_only_when_it_differs_from_what_was_shown() {
+        let mut probe = Probe::at_km(3.0, 4.0, 0.0, 1.0);
+        let shown = format_km(probe.distance() / KM);
+        assert!(!type_distance(&mut probe, 5.0, &shown));
+        assert_eq!(probe, Probe::at_km(3.0, 4.0, 0.0, 1.0));
+        assert!(type_distance(&mut probe, 10.0, &shown));
+        assert!((probe.distance() - 10.0 * KM).abs() < 0.001);
+        // A probe at the centre has no direction to move along.
+        let mut centre = Probe::at_km(0.0, 0.0, 0.0, 1.0);
+        assert!(!type_distance(&mut centre, 10.0, "0"));
+    }
 
     #[test]
     fn a_typed_distance_is_at_least_a_metre() {

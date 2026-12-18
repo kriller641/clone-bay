@@ -1,14 +1,12 @@
 //! Drawing the probe formation editor. All decisions live in
 //! `formation_flow` and in the core crate.
 
-use clone_bay_core::formations::{
-    Direction, Formation, Preset, View, AU, KM, MAX_PROBES, RANGE_OPTIONS,
-};
+use clone_bay_core::formations::{Direction, Preset, View, AU, KM, MAX_PROBES, RANGE_OPTIONS};
 use eframe::egui;
 
 use crate::formation_flow::{
-    format_km, format_number, nudged, parse_degrees, parse_distance_km, parse_factor, parse_km,
-    FormationFlow, Step, NUDGE,
+    balance_note, format_km, format_number, nudged, parse_degrees, parse_distance_km, parse_factor,
+    parse_km, range_label, type_coordinate, type_distance, FormationFlow, Step, NUDGE,
 };
 use crate::list_model::counted;
 use crate::viewer::{self, Camera, Picked};
@@ -34,27 +32,6 @@ pub fn title(flow: &FormationFlow) -> String {
     match &flow.name {
         Some(name) => format!("Probe formations for {name} (account {})", flow.entry.id),
         None => format!("Probe formations for account {}", flow.entry.id),
-    }
-}
-
-/// A scan range in metres, the way the game shows it.
-pub fn range_label(range: f64) -> String {
-    match RANGE_OPTIONS.iter().find(|option| *option * AU == range) {
-        Some(option) => format!("{option} AU"),
-        None => format!("{:.3} AU (not a range the game offers)", range / AU),
-    }
-}
-
-/// One line about whether a formation will launch where it is drawn.
-pub fn balance_note(formation: &Formation) -> String {
-    if formation.is_balanced() {
-        "Launches exactly as drawn.".to_owned()
-    } else {
-        format!(
-            "The game centres a formation on its probes' average position, so this one will \
-             launch shifted by {:.0} km.",
-            formation.launch_shift() / KM
-        )
     }
 }
 
@@ -435,14 +412,8 @@ fn formation_editor(
                     let shown = format_km(*coordinate / KM);
                     let (_, typed) =
                         typed_number(ui, box_id, COORDINATE_BOX_WIDTH, shown, parse_km);
-                    // Only write back a value the user actually typed, so
-                    // untouched positions keep every digit they were stored
-                    // with.
                     if let Some(km) = typed {
-                        if km * KM != *coordinate {
-                            *coordinate = km * KM;
-                            *typing = true;
-                        }
+                        *typing |= type_coordinate(coordinate, km);
                     }
                     moved = moved.or(nudge_button(ui, RIGHT_ARROW, shrinks, *coordinate, -NUDGE));
                     if let Some(moved) = moved {
@@ -466,12 +437,8 @@ fn formation_editor(
                     shown.clone(),
                     parse_distance_km,
                 );
-                // As with the positions: only a distance the user typed, and
-                // only one that differs from what is shown, moves the probe.
                 if let Some(km) = typed {
-                    if format_km(km) != shown && probe.set_distance(km * KM) {
-                        *typing = true;
-                    }
+                    *typing |= type_distance(probe, km, &shown);
                 }
             }
             egui::ComboBox::from_id_salt(("range", index))
@@ -622,8 +589,6 @@ fn formation_editor(
 
 #[cfg(test)]
 mod tests {
-    use clone_bay_core::formations::Probe;
-
     use super::*;
 
     #[test]
@@ -640,27 +605,5 @@ mod tests {
             assert!(!hint.contains("  "), "{hint:?}");
             assert!(hint.ends_with('.'), "{hint:?}");
         }
-    }
-
-    #[test]
-    fn ranges_are_labelled_the_way_the_game_shows_them() {
-        assert_eq!(range_label(0.25 * AU), "0.25 AU");
-        assert_eq!(range_label(32.0 * AU), "32 AU");
-        assert_eq!(
-            range_label(3.0 * AU),
-            "3.000 AU (not a range the game offers)"
-        );
-    }
-
-    #[test]
-    fn the_balance_note_says_how_far_a_formation_will_shift() {
-        let centred = Formation::new(1, "f", vec![Probe::at_km(0.0, 0.0, 0.0, 1.0)]);
-        assert_eq!(balance_note(&centred), "Launches exactly as drawn.");
-        let off = Formation::new(1, "f", vec![Probe::at_km(300.0, 400.0, 0.0, 1.0)]);
-        assert!(
-            balance_note(&off).ends_with("launch shifted by 500 km."),
-            "{}",
-            balance_note(&off)
-        );
     }
 }
