@@ -263,6 +263,9 @@ pub fn screen_title(what: &str, entry: &SettingsFileEntry, name: Option<&str>) -
     }
 }
 
+/// What the search boxes over the lists look through.
+pub const SEARCH_HINT: &str = "Search name, label or ID";
+
 /// A count with the right form of its noun: "1 file", "2 files".
 pub fn counted(count: usize, singular: &str, plural: &str) -> String {
     format!("{count} {}", if count == 1 { singular } else { plural })

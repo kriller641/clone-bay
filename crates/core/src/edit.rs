@@ -17,6 +17,15 @@ use crate::platform::EveStatus;
 use crate::protect::key_name;
 use crate::safe_write::{BackupSession, Fingerprint, WriteError};
 
+/// How the app shows a [`Kind::Number`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shown {
+    /// Stored as a part of 1 and shown out of 100.
+    Percent,
+    /// Stored and shown in milliseconds.
+    Milliseconds,
+}
+
 /// How a setting is stored and what values it may take.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Kind {
@@ -26,8 +35,10 @@ pub enum Kind {
     Flag,
     /// A whole number within a range.
     Whole { min: i64, max: i64 },
-    /// A number within a range, which may have a fractional part.
-    Number { min: f64, max: f64 },
+    /// A number within a range, which may have a fractional part. The range
+    /// is of what is stored; `shown` is how the user sees it. Reading gives
+    /// exactly what is stored, never a rounded form of it.
+    Number { min: f64, max: f64, shown: Shown },
     /// A distance in metres for each kind of object, keyed by type ID.
     /// Type 0 is the default for everything not listed. A distance the
     /// user sets must be between `min` and `max`.
@@ -90,6 +101,13 @@ const fn ui(
     }
 }
 
+/// A level from none (0) to full (1).
+const PART_OF_ONE: Kind = Kind::Number {
+    min: 0.0,
+    max: 1.0,
+    shown: Shown::Percent,
+};
+
 const fn sound(id: &'static str, label: &'static str, keys: &'static [&'static str]) -> Setting {
     Setting {
         id,
@@ -97,7 +115,7 @@ const fn sound(id: &'static str, label: &'static str, keys: &'static [&'static s
         heading: "Sound levels",
         section: "audio",
         keys,
-        kind: Kind::Number { min: 0.0, max: 1.0 },
+        kind: PART_OF_ONE,
     }
 }
 
@@ -142,11 +160,12 @@ const ACCOUNT_SETTINGS: &[Setting] = &[
     ui(
         "tooltip_delay",
         GAMEPLAY,
-        "Tooltip delay (milliseconds)",
+        "Tooltip delay",
         &["tooltipDelayGeneric"],
         Kind::Number {
             min: 0.0,
             max: 2000.0,
+            shown: Shown::Milliseconds,
         },
     ),
     ui(
@@ -154,7 +173,7 @@ const ACCOUNT_SETTINGS: &[Setting] = &[
         GAMEPLAY,
         "Window transparency",
         &["windowTransparency"],
-        Kind::Number { min: 0.0, max: 1.0 },
+        PART_OF_ONE,
     ),
     ui(
         "show_empty_slots",
@@ -793,7 +812,7 @@ fn new_value(
         (Kind::Whole { min, max }, Content::Whole(n)) if (min..=max).contains(n) => {
             Ok(Value::Int(*n))
         }
-        (Kind::Number { min, max }, Content::Number(x)) if (min..=max).contains(x) => {
+        (Kind::Number { min, max, .. }, Content::Number(x)) if (min..=max).contains(x) => {
             if stored_as_whole && x.fract() == 0.0 {
                 Ok(Value::Int(*x as i64))
             } else {

@@ -251,6 +251,10 @@ pub fn remember_typing(ui: &egui::Ui) {
     ctx.data_mut(|data| data.insert_temp(typing_id(), typing));
 }
 
+/// The widest a card gets, however wide the window: past this its buttons
+/// and notes would end up far from the names they belong to.
+pub const CARD_WIDTH: f32 = 1000.0;
+
 /// A bordered card that sets one group of controls apart from the next.
 /// With a title, the title sits at the top with a line under it.
 pub fn section(ui: &mut egui::Ui, title: Option<&str>, contents: impl FnOnce(&mut egui::Ui)) {
@@ -260,7 +264,7 @@ pub fn section(ui: &mut egui::Ui, title: Option<&str>, contents: impl FnOnce(&mu
         .corner_radius(6)
         .inner_margin(egui::Margin::symmetric(12, 10))
         .show(ui, |ui| {
-            ui.set_width(ui.available_width());
+            ui.set_width(ui.available_width().min(CARD_WIDTH));
             if let Some(title) = title {
                 section_title(ui, title);
                 ui.separator();

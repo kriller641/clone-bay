@@ -7,8 +7,8 @@ use eframe::egui;
 
 use crate::edit_flow::{
     clear_ships, distance_label, distance_order, group_choices, is_removable, parse_decimal,
-    parse_distance, parse_whole, preset_choices, preset_label, removable, set_group, system_label,
-    type_label, EditFlow, Row,
+    parse_distance, parse_shown, parse_whole, preset_choices, preset_label, removable, set_group,
+    shown_number, shown_unit, system_label, type_label, EditFlow, Row,
 };
 use crate::list_model::screen_title;
 use crate::list_model::{counted, format_decimal};
@@ -16,8 +16,8 @@ use crate::saving::BACKED_UP_DETAIL;
 use crate::theme;
 use crate::widgets::Request;
 use crate::widgets::{
-    dot, footer, problem_line, save_buttons, save_messages, section, section_title, typed_number,
-    SaveButton,
+    dot, footer, named, problem_line, save_buttons, save_messages, section, section_title,
+    typed_number, SaveButton,
 };
 
 /// The width kept for a setting's name, so the controls line up.
@@ -185,19 +185,24 @@ fn setting_row(ui: &mut egui::Ui, row: &mut Row, names: &NameBook) -> Option<(u6
                         _ => false,
                     }
                 }
-                (Kind::Number { min, max }, Content::Number(x)) => {
+                (Kind::Number { min, max, shown }, Content::Number(x)) => {
                     name(ui, label);
                     // A typed box here too, not a slider: a slider's number
                     // can be dragged.
                     let box_id = ui.id().with(("number", row.setting.id));
-                    let (_, typed) =
-                        typed_number(ui, box_id, NUMBER_BOX_WIDTH, format_decimal(*x), |text| {
-                            parse_decimal(text, min, max)
-                        });
+                    let stored = match row.original {
+                        Reading::Stored(Content::Number(stored)) => Some(stored),
+                        _ => None,
+                    };
+                    let text = shown_number(*x, shown, (min, max));
+                    let (_, typed) = typed_number(ui, box_id, NUMBER_BOX_WIDTH, text, |text| {
+                        parse_shown(text, shown, (min, max), stored)
+                    });
+                    ui.label(shown_unit(shown));
                     ui.weak(format!(
                         "{} to {}",
-                        format_decimal(min),
-                        format_decimal(max)
+                        shown_number(min, shown, (min, max)),
+                        shown_number(max, shown, (min, max))
                     ));
                     match typed {
                         Some(typed) if typed != *x => {
@@ -360,7 +365,7 @@ fn scan_filters(
             if ui.button(toggle).clicked() {
                 action = FilterAction::Toggle(filter.id);
             }
-            if ui.button("Remove filter").clicked() {
+            if ui.button("Remove").clicked() {
                 remove = Some(index);
             }
         });
@@ -424,8 +429,10 @@ fn systems(
         );
         if listed.is_empty() {
             ui.weak("None yet. Systems are added in the game.");
-        } else if ui.button("Remove all systems").clicked() {
-            clear = true;
+        } else {
+            // Named, as the distance lists below have a "Clear all" each.
+            let button = ui.button("Clear all");
+            clear = named(button, &format!("Clear all: {label}")).clicked();
         }
     });
     for (index, system) in listed.iter().enumerate() {
@@ -433,7 +440,7 @@ fn systems(
             // In line with the controls of the settings above.
             ui.add_space(8.0 + ui.spacing().item_spacing.x);
             name(ui, &system_label(names, system.id));
-            if ui.button("Remove system").clicked() {
+            if ui.button("Remove").clicked() {
                 remove = Some(index);
             }
         });

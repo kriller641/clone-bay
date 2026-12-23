@@ -182,6 +182,19 @@ fn profile_for(install: String, path: &Path) -> Profile {
     }
 }
 
+/// The servers seen in the names of real install folders.
+const SERVERS: [&str; 2] = ["Tranquility", "Singularity"];
+
+/// The game server an install folder is for, in the words a player uses.
+/// The folder's name ends with it: `c_eve_sharedcache_tq_tranquility` is
+/// Tranquility. `None` for a folder named any other way.
+pub fn server_name(install: &str) -> Option<&'static str> {
+    let last = install.rsplit('_').next()?;
+    SERVERS
+        .into_iter()
+        .find(|server| server.eq_ignore_ascii_case(last))
+}
+
 /// The profile to show first: the live server's `Default` profile when there
 /// is one, otherwise the first.
 pub fn default_profile_index(profiles: &[Profile]) -> Option<usize> {
@@ -232,6 +245,19 @@ pub fn list_settings_files(profile_dir: &Path) -> Result<Vec<SettingsFileEntry>,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_install_folder_says_which_server_it_is_for() {
+        for (install, server) in [
+            ("c_eve_sharedcache_tq_tranquility", Some("Tranquility")),
+            ("c_eve_sisi_SINGULARITY", Some("Singularity")),
+            ("d_tranquility_backup", None),
+            ("tranquility2", None),
+            ("", None),
+        ] {
+            assert_eq!(server_name(install), server, "{install}");
+        }
+    }
 
     #[test]
     fn classify_recognises_both_kinds() {

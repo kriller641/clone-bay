@@ -21,9 +21,9 @@ pub const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
 pub const NO_BACKUPS: &str = "No backups yet: one is made the first time a file is changed.";
 
 pub struct AboutFlow {
-    /// The profile shown on the file list, by its name. `None` when no
-    /// settings were found.
-    pub profile_name: Option<String>,
+    /// The profile shown on the file list, by its label in the profile menu.
+    /// `None` when no settings were found.
+    pub profile_label: Option<String>,
     /// Where that profile's backups go.
     pub backups_folder: Option<PathBuf>,
     /// What that folder holds.
@@ -34,9 +34,10 @@ pub struct AboutFlow {
 }
 
 impl AboutFlow {
-    /// The page for `profile`, the one the file list shows. Lists its
-    /// backup folders, which is quick: only their names are read.
-    pub fn new(profile: Option<&Profile>, services: Services) -> Self {
+    /// The page for the profile the file list shows, given with its label.
+    /// Lists its backup folders, which is quick: only their names are read.
+    pub fn new(shown: Option<(&Profile, String)>, services: Services) -> Self {
+        let (profile, profile_label) = shown.unzip();
         let backups = profile.map_or(
             BackupRuns {
                 count: 0,
@@ -45,7 +46,7 @@ impl AboutFlow {
             |profile| backup_runs(&profile.path),
         );
         Self {
-            profile_name: profile.map(|profile| profile.name.clone()),
+            profile_label,
             backups_folder: profile.map(|profile| backups_folder(&profile.path)),
             backups,
             problem: None,
@@ -108,7 +109,10 @@ mod tests {
             name: "Default".to_owned(),
             path: dir.path().to_path_buf(),
         };
-        let flow = AboutFlow::new(Some(&profile), Services::for_tests());
+        let flow = AboutFlow::new(
+            Some((&profile, "Default  (Tranquility)".to_owned())),
+            Services::for_tests(),
+        );
         (dir, flow)
     }
 
@@ -116,7 +120,10 @@ mod tests {
     fn the_backups_line_says_how_many_and_when_the_newest_was_made() {
         assert_eq!(flow_with(&[]).1.backups_line(), NO_BACKUPS);
         let (_dir, flow) = flow_with(&["20261031-090000", "20261106-140209", "undated"]);
-        assert_eq!(flow.profile_name.as_deref(), Some("Default"));
+        assert_eq!(
+            flow.profile_label.as_deref(),
+            Some("Default  (Tranquility)")
+        );
         assert!(flow.has_backups());
         assert_eq!(
             flow.backups_line(),
@@ -128,7 +135,7 @@ mod tests {
     #[test]
     fn with_no_profile_there_is_no_folder_to_open() {
         let mut flow = AboutFlow::new(None, Services::for_tests());
-        assert_eq!(flow.profile_name, None);
+        assert_eq!(flow.profile_label, None);
         assert_eq!(flow.backups_folder, None);
         assert!(!flow.has_backups());
         // Pressing it anyway does nothing and says nothing.

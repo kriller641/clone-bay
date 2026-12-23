@@ -13,7 +13,9 @@ use crate::copy_flow::{
 };
 use crate::list_keys::{self, List};
 use crate::list_model::screen_title;
-use crate::list_model::{counted, format_age, format_size, kind_label, no_name_text, SortColumn};
+use crate::list_model::{
+    counted, format_age, format_size, kind_label, no_name_text, SortColumn, SEARCH_HINT,
+};
 use crate::theme::{self, ROW_HEIGHT};
 use crate::widgets::Request;
 use crate::widgets::{
@@ -77,7 +79,10 @@ pub fn review_headline(plan: &CopyPlan) -> String {
 
 /// The headline of the result screen.
 pub fn result_headline(report: &CopyReport) -> String {
-    let mut text = format!("Copied to {}.", counted(report.written(), "file", "files"));
+    let mut text = format!(
+        "Copied onto {}.",
+        counted(report.written(), "file", "files")
+    );
     let skipped = report
         .outcomes
         .iter()
@@ -88,7 +93,7 @@ pub fn result_headline(report: &CopyReport) -> String {
     }
     if report.failed() > 0 {
         text.push_str(&format!(
-            " {} could not be copied.",
+            " {} could not be copied onto.",
             counted(report.failed(), "file", "files")
         ));
     }
@@ -176,7 +181,7 @@ fn picking(ui: &mut egui::Ui, flow: &mut CopyFlow) -> Request {
     if flow.candidates.is_empty() {
         ui.weak("There are no other files of this kind in this profile.");
         ui.add_space(8.0);
-        if ui.button("Cancel").clicked() {
+        if ui.button("Back to the file list").clicked() {
             request = Request::Close;
         }
         return request;
@@ -187,17 +192,15 @@ fn picking(ui: &mut egui::Ui, flow: &mut CopyFlow) -> Request {
     // window (see `footer`).
     footer(ui, |ui| {
         ui.horizontal(|ui| {
-            let check = ui.add_enabled(
-                flow.can_check(),
-                primary_button("Check files", flow.can_check()),
-            );
+            let check =
+                ui.add_enabled(flow.can_check(), primary_button("Review", flow.can_check()));
             if check
                 .on_hover_text("Looks at each file and shows what would happen. Changes nothing.")
                 .clicked()
             {
                 flow.start_plan();
             }
-            if ui.button("Cancel").clicked() {
+            if ui.button("Back to the file list").clicked() {
                 request = Request::Close;
             }
             ui.label(format!(
@@ -287,10 +290,10 @@ fn target_picker(ui: &mut egui::Ui, flow: &mut CopyFlow) {
     ui.horizontal_wrapped(|ui| {
         let search = ui.add(
             egui::TextEdit::singleline(&mut flow.search)
-                .hint_text("Search name or ID")
-                .desired_width(150.0),
+                .hint_text(SEARCH_HINT)
+                .desired_width(170.0),
         );
-        named(search, "Search name or ID");
+        named(search, SEARCH_HINT);
         if ui.button("Tick all shown").clicked() {
             flow.tick_visible(true);
         }
@@ -556,7 +559,7 @@ fn reviewing(ui: &mut egui::Ui, flow: &mut CopyFlow) -> Request {
             if ui.button("Back").clicked() {
                 flow.back_to_picking();
             }
-            if ui.button("Cancel").clicked() {
+            if ui.button("Back to the file list").clicked() {
                 request = Request::Close;
             }
         });
@@ -702,19 +705,19 @@ mod tests {
         let skipped = Outcome::Skipped("x".into());
         assert_eq!(
             result_headline(&report(&[Outcome::Written])),
-            "Copied to 1 file."
+            "Copied onto 1 file."
         );
         assert_eq!(
             result_headline(&report(&[Outcome::Written, Outcome::Written, skipped])),
-            "Copied to 2 files. 1 file skipped."
+            "Copied onto 2 files. 1 file skipped."
         );
         assert_eq!(
             result_headline(&report(&[Outcome::Written, failed.clone()])),
-            "Copied to 1 file. 1 file could not be copied."
+            "Copied onto 1 file. 1 file could not be copied onto."
         );
         assert_eq!(
             result_headline(&report(&[failed.clone(), failed])),
-            "Copied to 0 files. 2 files could not be copied."
+            "Copied onto 0 files. 2 files could not be copied onto."
         );
     }
 
@@ -736,7 +739,7 @@ mod tests {
         assert_eq!(result_rows(&mixed, true), [0, 1, 2, 3]);
         assert_eq!(
             result_headline(&mixed),
-            "Copied to 2 files. 1 file skipped. 1 file could not be copied."
+            "Copied onto 2 files. 1 file skipped. 1 file could not be copied onto."
         );
 
         let harness = Harness::new_ui(|ui| {
@@ -754,7 +757,7 @@ mod tests {
         let harness = Harness::new_ui(|ui| {
             done(ui, &clean, &|_| String::new(), &mut false);
         });
-        harness.get_by_label("Copied to 2 files.");
+        harness.get_by_label("Copied onto 2 files.");
         harness.get_by_label("Every file was copied onto.");
         assert!(harness.query_by_label("core_user_0.dat").is_none());
     }
@@ -766,12 +769,12 @@ mod tests {
         for (outcomes, says, colour) in [
             (
                 vec![Outcome::Written, harmless.clone()],
-                "Copied to 1 file. 1 file skipped.",
+                "Copied onto 1 file. 1 file skipped.",
                 theme::OK,
             ),
             (
                 vec![Outcome::Written, harmless, read_only],
-                "Copied to 1 file. 2 files skipped.",
+                "Copied onto 1 file. 2 files skipped.",
                 theme::WARNING,
             ),
         ] {
@@ -820,7 +823,8 @@ mod tests {
         let harness = Harness::new_ui(|ui| {
             done(ui, &report, &title_of, &mut true);
         });
-        harness.get_by_label("Copied to 1 file. 1 file skipped. 1 file could not be copied.");
+        harness
+            .get_by_label("Copied onto 1 file. 1 file skipped. 1 file could not be copied onto.");
         harness.get_by_label(
             "Backed up in backups, as they were just before this copy. The file copied from is \
              backed up there too.",

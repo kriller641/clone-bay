@@ -67,7 +67,7 @@ fn every_screen_that_changes_files_shows_the_notice() {
     wait_for_notice(&mut ui, true);
     click(&mut ui, "1");
     for button in [
-        "Copy to other files",
+        "Copy onto other files",
         "Edit settings",
         "Order overview tabs",
         "Edit probe formations",
@@ -145,8 +145,8 @@ fn the_notice_doesnt_take_the_keyboard_from_a_box_on_the_copy_screen() {
     let dir = profile();
     let (mut ui, eve) = app(dir.path(), EveStatus::NotRunning);
     click(&mut ui, "1");
-    click(&mut ui, "Copy to other files");
-    let at = ui.get_by_label("Search name or ID").rect().center();
+    click(&mut ui, "Copy onto other files");
+    let at = ui.get_by_label("Search name, label or ID").rect().center();
     type_into_box(&mut ui, at);
     toggle_eve_while_typing(&mut ui, &eve);
     type_text(&mut ui, "v");

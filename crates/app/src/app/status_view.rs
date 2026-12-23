@@ -10,8 +10,8 @@ const SAFETY: &str =
 const LINE_WIDTH: f32 = 6.0;
 
 impl App {
-    /// The count of files and any note about names on the left, the update
-    /// box and About on the right. The right is laid out first and the left
+    /// The count of files and any note about names on the left, the version
+    /// and About on the right. The right is laid out first and the left
     /// gets what remains, so they can't run into each other; what matters
     /// least (the safety line, then the version, which About shows too) is
     /// left out when the window is too narrow for it.
@@ -31,7 +31,7 @@ impl App {
         }
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                self.update_box(ui);
+                self.about_button(ui);
                 if let Some(version) = version {
                     if ui.available_width() >= wanted + text_width(ui, &version) + 2.0 * gap {
                         ui.weak(version);
@@ -56,21 +56,13 @@ impl App {
         });
     }
 
-    /// The tick box for looking for updates, and the About button.
-    fn update_box(&mut self, ui: &mut egui::Ui) {
-        if let Some(update) = &mut self.state.update {
-            let mut on = update.checking();
-            if ui
-                .checkbox(&mut on, "Check for updates when Clone Bay opens")
-                .changed()
-            {
-                update.set_checking(on);
-            }
-            ui.separator();
-        }
+    fn about_button(&mut self, ui: &mut egui::Ui) {
         if ui
             .button("About")
-            .on_hover_text("What Clone Bay does, where your backups are, and the credits")
+            .on_hover_text(
+                "How to start, where your backups are, whether to check for updates, and the \
+                 credits",
+            )
             .clicked()
         {
             self.state.open_about();

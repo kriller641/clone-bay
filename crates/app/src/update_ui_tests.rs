@@ -36,21 +36,27 @@ fn update_settled(app: &crate::app::App) -> bool {
 }
 
 #[test]
-fn the_status_bar_shows_the_version_and_the_tick_box() {
+fn the_status_bar_shows_the_version_and_about_has_the_tick_box() {
     let (dir, root) = (tempfile::tempdir().unwrap(), eve_root());
-    let (harness, _, _) = app_offered(dir.path(), root.path(), "0.1.4");
+    let (mut harness, _, _) = app_offered(dir.path(), root.path(), "0.1.4");
     assert!(shows(&harness, "Version 0.1.4"));
-    assert!(shows(&harness, TICK_BOX));
+    assert!(!shows(&harness, TICK_BOX));
     assert!(!shows(&harness, "Update"));
+    click(&mut harness, "About");
+    assert!(shows(&harness, "Updates"));
+    assert!(shows(&harness, TICK_BOX));
 }
 
 #[test]
 fn unticking_the_box_is_saved() {
     let (dir, root) = (tempfile::tempdir().unwrap(), eve_root());
     let (mut harness, _, _) = app_offered(dir.path(), root.path(), "0.1.4");
+    click(&mut harness, "About");
     click(&mut harness, TICK_BOX);
-    let saved = UpdatePrefs::load(&dir.path().join("update.tsv")).unwrap();
-    assert!(!saved.check);
+    let saved = || UpdatePrefs::load(&dir.path().join("update.tsv")).unwrap();
+    assert!(!saved().check);
+    click(&mut harness, TICK_BOX);
+    assert!(saved().check);
 }
 
 #[test]

@@ -249,7 +249,7 @@ fn a_label_still_being_typed_is_kept_when_a_screen_is_opened_from_the_panel() {
     let mut ui = open(dir.path(), &known(), Some(&file));
     click(&mut ui, "5");
     type_label(&mut ui, 5, "Hauler");
-    click(&mut ui, "Copy to other files");
+    click(&mut ui, "Copy onto other files");
     assert!(ui.state().state.copy().is_some());
     assert_eq!(saved_label(&file, 5).as_deref(), Some("Hauler"));
 }
@@ -262,7 +262,7 @@ fn an_account_without_a_label_is_asked_for_one_above_the_buttons() {
     let hint = "Add a label below to tell it apart.";
     ui.get_by_label(hint);
     let places = |ui: &Ui| {
-        ["Account label", "Mark as main", "Copy to other files"]
+        ["Account label", "Mark as main", "Copy onto other files"]
             .map(|label| ui.get_by_label(label).rect())
     };
     let before = places(&ui);
@@ -293,7 +293,7 @@ fn a_character_without_a_name_says_whether_it_is_still_being_looked_up() {
     assert!(!shows(&ui, "name unknown"));
     // The copy screen, opened meanwhile, says the same of the other two.
     click(&mut ui, "101");
-    click(&mut ui, "Copy to other files");
+    click(&mut ui, "Copy onto other files");
     assert_eq!(ui.query_all_by_label("looking up…").count(), 2);
 
     // Only one of them turns out to have a name.
@@ -302,7 +302,7 @@ fn a_character_without_a_name_says_whether_it_is_still_being_looked_up() {
     assert_eq!(ui.query_all_by_label("looking up…").count(), 0);
     ui.get_by_label("bob Baker");
     ui.get_by_label("name unknown");
-    click(&mut ui, "Cancel");
+    click(&mut ui, "Back to the file list");
     assert_eq!(ui.query_all_by_label("name unknown").count(), 2);
     ui.get_by_label("bob Baker");
 }
@@ -377,7 +377,7 @@ fn the_copy_screens_show_names() {
     let dir = profile();
     let mut ui = open(dir.path(), &known(), None);
     click(&mut ui, "101");
-    click(&mut ui, "Copy to other files");
+    click(&mut ui, "Copy onto other files");
     ui.get_by_label("Copy settings from Ann Able (character 101)");
     ui.get_by_label("bob Baker");
 
@@ -389,7 +389,7 @@ fn the_copy_screens_show_names() {
     assert!(!shows(&ui, "103"));
 
     click(&mut ui, "Tick all shown");
-    click(&mut ui, "Check files");
+    click(&mut ui, "Review");
     wait_until(&mut ui, |app| {
         app.state.copy().is_some_and(|flow| !flow.busy())
     });
@@ -414,6 +414,13 @@ fn a_saved_names_file_that_cannot_be_read_is_reported_not_fatal() {
     assert_eq!(note.text, "Couldn't read the saved names");
     // Why is in the tooltip.
     assert!(note.detail.is_some());
+}
+
+/// Whether the "Mark as main" box is ticked.
+fn ticked(ui: &Ui) -> bool {
+    use egui_kittest::kittest::NodeT;
+    let toggled = ui.get_by_label("Mark as main").accesskit_node().toggled();
+    toggled == Some(eframe::egui::accesskit::Toggled::True)
 }
 
 #[test]
@@ -445,15 +452,25 @@ fn a_file_can_be_marked_as_main_and_changing_it_asks_first() {
         ui.state().state.main_prompt_for_selected(),
         Some((Character, 101, true))
     );
+    // The box shows what was asked for while the question is open.
+    assert!(ticked(&ui));
     ui.get_by_label("bob Baker (Main) is your main character now. Make this one the main instead?");
     click(&mut ui, "No");
     assert_eq!(main(&ui, Character), Some(102));
     assert!(!shows(&ui, "Yes"));
+    assert!(!ticked(&ui));
+    // Clicking the box again takes the question back too.
+    click(&mut ui, "Mark as main");
+    click(&mut ui, "Mark as main");
+    assert!(!shows(&ui, "Yes"));
+    assert!(!ticked(&ui));
+    assert_eq!(main(&ui, Character), Some(102));
 
     // The question belongs to the file it was asked about.
     click(&mut ui, "Mark as main");
     click(&mut ui, "103");
     assert_eq!(ui.state().state.main_prompt_for_selected(), None);
+    assert!(!ticked(&ui));
     assert!(!shows(&ui, "Yes"));
     click(&mut ui, "101");
     click(&mut ui, "Yes");
@@ -470,6 +487,7 @@ fn a_file_can_be_marked_as_main_and_changing_it_asks_first() {
         ui.state().state.main_prompt_for_selected(),
         Some((Character, 101, false))
     );
+    assert!(!ticked(&ui));
     assert_eq!(main(&ui, Character), Some(101));
     click(&mut ui, "Yes");
     assert_eq!(main(&ui, Character), None);

@@ -36,6 +36,7 @@ mod list_model;
 mod loader;
 #[cfg(test)]
 mod names_ui_tests;
+mod profile_label;
 mod restore_flow;
 #[cfg(test)]
 mod restore_ui_tests;

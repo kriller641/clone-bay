@@ -139,7 +139,7 @@ fn the_setting_lists_are_well_formed() {
             assert!(!["autorepeat", "autoreload"].contains(&setting.section));
             match setting.kind {
                 Kind::Whole { min, max } => assert!(min < max),
-                Kind::Number { min, max } => assert!(min < max),
+                Kind::Number { min, max, .. } => assert!(min < max),
                 Kind::Distances { min, max } => assert!(0 <= min && min < max),
                 Kind::Word(options) => assert!(options.len() > 1),
                 Kind::Scaled {

@@ -21,8 +21,9 @@ use crate::formation_view;
 use crate::list_keys::{self, List};
 use crate::list_model::{
     counted, display_name, format_age, format_size, kind_label, name_cell, no_name_text,
-    status_label, tally, unusable_text, KindFilter, Row, SortColumn, Status,
+    status_label, tally, unusable_text, KindFilter, Row, SortColumn, Status, SEARCH_HINT,
 };
+use crate::profile_label::profile_labels;
 use crate::restore_view;
 use crate::state::{Leaving, RowAction, Screen, State};
 use crate::tab_view;
@@ -277,6 +278,7 @@ impl App {
             screen,
             names,
             screens_opened,
+            update,
             ..
         } = &mut self.state;
         // Each opening of a screen gets widget IDs of its own. egui keeps how
@@ -298,7 +300,7 @@ impl App {
             Screen::Restore(flow) => show(&mut |ui| restore_view::draw(ui, flow)),
             Screen::Edit(flow) => show(&mut |ui| edit_view::draw(ui, flow, names)),
             Screen::Copy(flow) => show(&mut |ui| copy_view::draw(ui, flow)),
-            Screen::About(flow) => show(&mut |ui| about_view::draw(ui, flow)),
+            Screen::About(flow) => show(&mut |ui| about_view::draw(ui, flow, update.as_mut())),
         };
         if let Some(close) = close {
             remember_typing(ui);
@@ -394,7 +396,7 @@ mod tests {
         harness.get_by_label("Can't use");
         assert!(harness.query_by_label("OK, 1 section").is_none());
         harness.get_by_label("2 files, 1 can't be used");
-        harness.get_by_label("Select a file to see what it contains.");
+        harness.get_by_label(files_view::START_HINT);
     }
 
     #[test]
@@ -418,9 +420,7 @@ mod tests {
         harness.get_by_label("1 section");
         harness.get_by_label("ui");
         harness.get_by_label("0 entries");
-        assert!(harness
-            .query_by_label("Select a file to see what it contains.")
-            .is_none());
+        assert!(harness.query_by_label(files_view::START_HINT).is_none());
     }
 
     #[test]
@@ -567,7 +567,7 @@ mod tests {
         assert_eq!(selected, Some(11));
         for label in [
             "Mark as main",
-            "Copy to other files",
+            "Copy onto other files",
             "Edit settings",
             "Order overview tabs",
             "Edit probe formations",
@@ -589,7 +589,7 @@ mod tests {
         choose(&mut harness, at, "Edit settings");
         assert!(matches!(harness.state().state.screen, Screen::Edit(_)));
         // The menu closed with the choice.
-        assert!(harness.query_by_label("Copy to other files").is_none());
+        assert!(harness.query_by_label("Copy onto other files").is_none());
     }
 
     #[test]
@@ -615,7 +615,7 @@ mod tests {
         let mut harness = harness(root.path());
         click(&mut harness, "22");
         let at = right_click(&mut harness, "11");
-        choose(&mut harness, at, "Copy to other files");
+        choose(&mut harness, at, "Copy onto other files");
         let Screen::Copy(_) = &harness.state().state.screen else {
             panic!("the copy screen should be open");
         };
@@ -641,7 +641,7 @@ mod tests {
         let root = eve_root();
         let mut harness = harness(root.path());
         let at = right_click(&mut harness, "22");
-        for label in ["Copy to other files", "Edit settings", "Order chat tabs"] {
+        for label in ["Copy onto other files", "Edit settings", "Order chat tabs"] {
             assert!(
                 menu_item(&harness, at, label)
                     .accesskit_node()
@@ -661,7 +661,7 @@ mod tests {
         // The damaged character file: its buttons used to share a row.
         click(&mut harness, "22");
         let rects: Vec<egui::Rect> = [
-            "Copy to other files",
+            "Copy onto other files",
             "Edit settings",
             "Order chat tabs",
             "Restore from a backup",
@@ -748,14 +748,12 @@ mod tests {
         let empty = tempfile::tempdir().unwrap();
         let mut harness = harness(empty.path());
         // Nothing to search or filter, so neither is offered.
-        for label in ["Search name or ID", "All", "Characters", "Accounts"] {
+        for label in ["Search name, label or ID", "All", "Characters", "Accounts"] {
             assert!(harness.query_by_label(label).is_none(), "{label}");
         }
         harness.get_by_label("Folder that holds your EVE settings:");
         harness.get_by_label("Open");
-        assert!(harness
-            .query_by_label("Select a file to see what it contains.")
-            .is_none());
+        assert!(harness.query_by_label(files_view::START_HINT).is_none());
         let said = "No EVE settings found. Start EVE once, or choose the folder yourself.";
         let at = harness.get_by_label(said).rect().center();
         harness.hover_at(at);
@@ -769,7 +767,53 @@ mod tests {
         click(&mut harness, "Open");
         assert_eq!(harness.state().state.rows.len(), 2);
         assert!(harness.query_by_label(said).is_none());
-        harness.get_by_label("Search name or ID");
+        harness.get_by_label("Search name, label or ID");
         harness.get_by_label("Accounts");
+    }
+
+    #[test]
+    fn rescan_looks_for_a_folder_again_once_eve_has_been_started() {
+        let root = tempfile::tempdir().unwrap();
+        let mut harness = harness(root.path());
+        assert!(harness.state().state.profiles.is_empty());
+        let profile = root.path().join("c_eve_tq_tranquility/settings_Default");
+        std::fs::create_dir_all(&profile).unwrap();
+        std::fs::write(profile.join("core_user_11.dat"), b"x").unwrap();
+        click(&mut harness, "Rescan");
+        assert_eq!(harness.state().state.rows.len(), 1);
+
+        // With no folder to look in there is nothing to press.
+        let empty = tempfile::tempdir().unwrap();
+        let mut harness = test_support::harness(empty.path());
+        harness.state_mut().state.folder_input = "  ".to_owned();
+        test_support::settle(&mut harness);
+        assert!(harness
+            .get_by_label("Rescan")
+            .accesskit_node()
+            .is_disabled());
+    }
+
+    #[test]
+    fn the_profile_menu_names_the_server_and_its_tooltip_the_folder() {
+        let root = eve_root();
+        let mut harness = harness(root.path());
+        let shown = "Default  (Tranquility)";
+        let menu = |harness: &test_support::Ui| {
+            harness
+                .get_all_by_value(shown)
+                .next()
+                .unwrap()
+                .rect()
+                .center()
+        };
+        let at = menu(&harness);
+        harness.hover_at(at);
+        harness.run_steps(60);
+        harness.get_by_label("c_eve_tq_tranquility");
+        harness.drag_at(at);
+        harness.drop_at(at);
+        test_support::settle(&mut harness);
+        click(&mut harness, "alt  (Tranquility)");
+        assert_eq!(harness.state().state.selected_profile, Some(1));
     }
 }

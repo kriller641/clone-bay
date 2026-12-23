@@ -866,6 +866,12 @@ fn type_into(ui: &mut Ui, shown: &str, text: &str) {
             .rect()
             .center()
     };
+    // It may be further down the list than the window shows.
+    ui.get_all_by_value(shown)
+        .find(|node| node.accesskit_node().role() == Role::TextInput)
+        .unwrap()
+        .scroll_to_me();
+    ui.run_steps(30);
     let at = find(ui);
     click_at(ui, at);
     ui.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
@@ -920,20 +926,20 @@ fn number_settings_are_typed_and_held_to_their_range() {
     let Some(Content::Number(before)) = draft(&ui, "window_transparency") else {
         panic!("not a number");
     };
-    let shown = crate::list_model::format_decimal(before);
-    // Each range is shown beside its box.
-    assert!(ui.get_all_by_label("0 to 1").count() >= 1);
+    // Each range is shown beside its box, in percent.
+    assert!(ui.get_all_by_label("0 to 100").count() >= 1);
+    assert!(ui.get_all_by_label("%").count() >= 1);
 
     // The file holds 0.25.
-    assert_eq!(shown, "0.25");
-    type_into(&mut ui, &shown, "0.4");
+    assert_eq!(before, 0.25);
+    type_into(&mut ui, "25", "40");
     assert_eq!(
         draft(&ui, "window_transparency"),
         Some(Content::Number(0.4))
     );
     ui.get_by_label("1 change not saved");
     // Out of range is not taken: the setting keeps what it had.
-    type_into(&mut ui, "0.4", "7");
+    type_into(&mut ui, "40", "107");
     assert_eq!(
         draft(&ui, "window_transparency"),
         Some(Content::Number(0.4))
@@ -964,7 +970,7 @@ fn a_whole_number_is_typed_and_typing_the_same_value_is_not_a_change() {
     // The file holds 2 for "auto target back" and 0.25 for transparency.
     // Typing what is already there touches nothing.
     type_into(&mut ui, "2", "2");
-    type_into(&mut ui, "0.25", "0.25");
+    type_into(&mut ui, "25", "25");
     assert!(!row(&ui, "auto_target_back").touched);
     assert!(!row(&ui, "window_transparency").touched);
     assert!(!flow(&ui).is_dirty());
@@ -1059,7 +1065,7 @@ fn avoided_systems_are_shown_by_name_and_can_be_removed_one_at_a_time() {
     assert!(!shows(&ui, "Add system"));
 
     let first = ui
-        .get_all_by_label("Remove system")
+        .get_all_by_label("Remove")
         .next()
         .unwrap()
         .rect()
@@ -1077,16 +1083,16 @@ fn avoided_systems_are_shown_by_name_and_can_be_removed_one_at_a_time() {
 fn every_avoided_system_can_be_removed_at_once() {
     let dir = pilot_profile();
     let mut ui = pilot_screen(dir.path());
-    click(&mut ui, "Remove all systems");
+    click(&mut ui, "Clear all: Systems to avoid");
     ui.get_by_label("Systems to avoid (0 systems)");
     ui.get_by_label("None yet. Systems are added in the game.");
-    assert!(!shows(&ui, "Remove system"));
-    assert!(!shows(&ui, "Remove all systems"));
+    assert!(!shows(&ui, "Remove"));
+    assert!(!shows(&ui, "Clear all: Systems to avoid"));
 
     // Discarding brings them back; saving takes them out of the file.
     click(&mut ui, "Discard changes");
     ui.get_by_label("Systems to avoid (2 systems)");
-    click(&mut ui, "Remove all systems");
+    click(&mut ui, "Clear all: Systems to avoid");
     save(&mut ui);
     assert!(flow(&ui).problem.is_none(), "{:?}", flow(&ui).problem);
     assert_eq!(avoided(dir.path()), Vec::<i64>::new());
@@ -1122,7 +1128,7 @@ fn a_character_with_no_autopilot_settings_stored_has_nothing_to_remove() {
     let ui = edit_screen(dir.path(), EveStatus::NotRunning, "2");
     ui.get_by_label("Systems to avoid (0 systems)");
     ui.get_by_label("None yet. Systems are added in the game.");
-    assert!(!shows(&ui, "Remove all systems"));
+    assert!(!shows(&ui, "Clear all: Systems to avoid"));
     assert!(flow(&ui).changes().is_empty());
 }
 
@@ -1305,7 +1311,7 @@ fn scan_filters_are_renamed_and_removed() {
 
     type_into(&mut ui, "ships", "all ships");
     ui.get_by_label("1 change not saved");
-    click_nth(&mut ui, "Remove filter", 0);
+    click_nth(&mut ui, "Remove", 0);
     ui.get_by_label("Probe scan result filters (1 filter)");
     save(&mut ui);
     assert!(flow(&ui).problem.is_none(), "{:?}", flow(&ui).problem);
@@ -1400,7 +1406,7 @@ fn a_scan_filter_is_added_named_and_given_something_to_show() {
 fn a_removed_filters_id_is_not_handed_out_again() {
     let dir = scanner_profile();
     let mut ui = edit_screen(dir.path(), EveStatus::NotRunning, "1");
-    click_nth(&mut ui, "Remove filter", 1);
+    click_nth(&mut ui, "Remove", 1);
     click(&mut ui, "Add filter");
     click(&mut ui, "Add filter");
     let row = filters_row(&ui);
@@ -1418,7 +1424,7 @@ fn an_account_with_no_filters_stored_can_be_given_its_first() {
     let dir = profile();
     let mut ui = edit_screen(dir.path(), EveStatus::NotRunning, "1");
     ui.get_by_label("Probe scan result filters (0 filters)");
-    assert!(!shows(&ui, "Remove filter"));
+    assert!(!shows(&ui, "Remove"));
     assert!(flow(&ui).changes().is_empty());
 
     click(&mut ui, "Add filter");
@@ -1944,7 +1950,7 @@ fn every_screen_for_one_file_starts_at_the_top() {
     // The files to copy onto are only drawn while they are in view.
     for time in ["first", "second"] {
         click(&mut ui, "1");
-        click(&mut ui, "Copy to other files");
+        click(&mut ui, "Copy onto other files");
         let flow = ui.state().state.copy().unwrap();
         let first = flow.candidates[flow.visible()[0]].entry.id.to_string();
         assert!(shows(&ui, &first), "the {time} time");
@@ -1952,4 +1958,213 @@ fn every_screen_for_one_file_starts_at_the_top() {
         assert!(!shows(&ui, &first), "the {time} time");
         press_esc(&mut ui);
     }
+}
+
+/// An account whose stored numbers are longer than the screen shows, or
+/// stored as whole numbers.
+fn odd_numbers() -> Vec<(&'static str, Value)> {
+    vec![
+        ("windowTransparency", Value::Float(0.171667)),
+        ("tooltipDelayGeneric", Value::Float(171.66666666666666)),
+        ("custom_turrets", Value::Float(0.1 + 0.2)),
+        ("custom_atmosphere", Value::Int(1)),
+        // More than the most that can be typed.
+        ("custom_shipsounds", Value::Float(1.23456789)),
+    ]
+}
+
+fn odd_profile() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let entries = |audio: bool| {
+        let mut held: Vec<(Value, Value)> = odd_numbers()
+            .into_iter()
+            .filter(|(key, _)| key.starts_with("custom_") == audio)
+            // A sound level is stored under two keys that must agree.
+            .flat_map(|(key, value)| {
+                let second = audio.then(|| (b(&format!("soundLevel_{key}")), value.clone()));
+                std::iter::once((b(key), value)).chain(second)
+            })
+            .map(|(key, value)| (key, stamped(value)))
+            .collect();
+        if !audio {
+            held.push((b("autoTargetBack"), stamped(Value::Int(2))));
+        }
+        Value::Dict(held)
+    };
+    let root = Value::Dict(vec![(b("ui"), entries(false)), (b("audio"), entries(true))]);
+    let bytes = encode(&root, false).unwrap();
+    fs::write(dir.path().join("core_user_1.dat"), bytes).unwrap();
+    dir
+}
+
+/// Every value stored in the file, by its key.
+fn stored_values(dir: &Path) -> Vec<(Value, Value)> {
+    let bytes = fs::read(dir.join("core_user_1.dat")).unwrap();
+    let Value::Dict(sections) = decode(&bytes).unwrap().value else {
+        panic!("not a dict");
+    };
+    sections
+        .into_iter()
+        .flat_map(|(_, section)| match section {
+            Value::Dict(entries) => entries,
+            _ => panic!("not a section"),
+        })
+        .collect()
+}
+
+fn stored_value(dir: &Path, key: &str) -> Value {
+    let values = stored_values(dir);
+    let (_, value) = values.iter().find(|(held, _)| *held == b(key)).unwrap();
+    let Value::Tuple(parts) = value else {
+        panic!("no time stamp");
+    };
+    parts[1].clone()
+}
+
+#[test]
+fn numbers_shown_rounded_are_never_saved_rounded() {
+    use eframe::egui::accesskit::Role;
+    use egui_kittest::kittest::NodeT;
+    let dir = odd_profile();
+    let mut ui = edit_screen(dir.path(), EveStatus::NotRunning, "1");
+    for shown in ["17.2", "172", "30", "100", "123.5"] {
+        let boxes = ui
+            .get_all_by_value(shown)
+            .filter(|node| node.accesskit_node().role() == Role::TextInput)
+            .count();
+        assert_eq!(boxes, 1, "{shown}");
+    }
+    ui.get_by_label("ms");
+    assert!(!flow(&ui).is_dirty());
+
+    // Another setting is changed and saved.
+    type_into(&mut ui, "2", "4");
+    ui.get_by_label("1 change not saved");
+    save(&mut ui);
+    assert!(flow(&ui).problem.is_none(), "{:?}", flow(&ui).problem);
+    assert_eq!(stored_value(dir.path(), "autoTargetBack"), Value::Int(4));
+    for (key, value) in odd_numbers() {
+        assert_eq!(stored_value(dir.path(), key), value, "{key}");
+    }
+
+    // Typing something else and then what was shown puts the value back.
+    for (shown, other) in [("17.2", "50"), ("172", "300"), ("123.5", "50")] {
+        type_into(&mut ui, shown, other);
+        ui.get_by_label("1 change not saved");
+        type_into(&mut ui, other, shown);
+        assert!(!flow(&ui).is_dirty(), "{shown}");
+    }
+
+    // An edited one is stored as a part of 1, in the form the game used.
+    type_into(&mut ui, "17.2", "55");
+    type_into(&mut ui, "100", "0");
+    save(&mut ui);
+    assert_eq!(
+        stored_value(dir.path(), "windowTransparency"),
+        Value::Float(0.55)
+    );
+    assert_eq!(stored_value(dir.path(), "custom_atmosphere"), Value::Int(0));
+    assert_eq!(
+        stored_value(dir.path(), "custom_turrets"),
+        Value::Float(0.1 + 0.2)
+    );
+}
+
+#[test]
+fn a_number_typed_as_shown_is_held_to_its_range() {
+    use crate::edit_flow::{parse_shown, shown_number};
+    use clone_bay_core::edit::Shown::{Milliseconds, Percent};
+    let level = |text: &str, in_file| parse_shown(text, Percent, (0.0, 1.0), in_file);
+    assert_eq!(level("0", None), Some(0.0));
+    assert_eq!(level("100", None), Some(1.0));
+    assert_eq!(level("12.5", None), Some(0.125));
+    for refused in ["100.1", "-1", "", "x", "1e1"] {
+        assert_eq!(level(refused, None), None, "{refused}");
+    }
+    // Only what the box showed stands for the value in the file.
+    assert_eq!(level("17.2", Some(0.171667)), Some(0.171667));
+    assert_eq!(level("17.1", Some(0.171667)), Some(17.1 / 100.0));
+    assert_eq!(level("150", Some(1.5)), Some(1.5));
+    let delay = |text: &str| parse_shown(text, Milliseconds, (0.0, 2000.0), Some(171.667));
+    assert_eq!(delay("172"), Some(171.667));
+    assert_eq!(delay("173"), Some(173.0));
+    assert_eq!(delay("2001"), None);
+    assert_eq!(shown_number(0.0005, Percent, (0.0, 1.0)), "0.1");
+    assert_eq!(shown_number(250.0, Milliseconds, (0.0, 2000.0)), "250");
+}
+
+#[test]
+fn a_number_close_to_an_end_of_its_range_is_told_from_that_end() {
+    use crate::edit_flow::{parse_shown, shown_number};
+    use clone_bay_core::edit::Shown::{Milliseconds, Percent};
+    let part = (0.0, 1.0);
+    let delay = (0.0, 2000.0);
+    for (stored, shown, range, text) in [
+        (0.0004, Percent, part, "0.04"),
+        (0.000004, Percent, part, "0.0004"),
+        (0.9996, Percent, part, "99.96"),
+        (0.999996, Percent, part, "99.9996"),
+        (1.0004, Percent, part, "100.04"),
+        (-0.0004, Percent, part, "-0.04"),
+        (0.3, Milliseconds, delay, "0.3"),
+        (1999.96, Milliseconds, delay, "1999.96"),
+        // The ends themselves are plain.
+        (0.0, Percent, part, "0"),
+        (1.0, Percent, part, "100"),
+        (2000.0, Milliseconds, delay, "2000"),
+    ] {
+        assert_eq!(shown_number(stored, shown, range), text);
+        // What is shown means the stored number, and an end means the end.
+        assert_eq!(parse_shown(text, shown, range, Some(stored)), Some(stored));
+        for end in [range.0, range.1] {
+            let typed = shown_number(end, shown, range);
+            assert_eq!(parse_shown(&typed, shown, range, Some(stored)), Some(end));
+        }
+    }
+}
+
+#[test]
+fn a_number_close_to_an_end_can_be_set_to_that_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = Value::Dict(vec![(
+        b("ui"),
+        Value::Dict(vec![(
+            b("windowTransparency"),
+            stamped(Value::Float(0.9996)),
+        )]),
+    )]);
+    let file = dir.path().join("core_user_1.dat");
+    fs::write(file, encode(&root, false).unwrap()).unwrap();
+    let mut ui = edit_screen(dir.path(), EveStatus::NotRunning, "1");
+    type_into(&mut ui, "99.96", "100");
+    ui.get_by_label("1 change not saved");
+    save(&mut ui);
+    assert_eq!(
+        stored_value(dir.path(), "windowTransparency"),
+        Value::Float(1.0)
+    );
+}
+
+#[test]
+fn in_a_wide_window_a_card_keeps_its_buttons_near_its_names() {
+    let dir = profile();
+    let mut ui = edit_screen(dir.path(), EveStatus::NotRunning, "1");
+    ui.set_size(eframe::egui::vec2(2560.0, 1200.0));
+    settle(&mut ui);
+    let lines: Vec<f32> = ui
+        .output()
+        .shapes
+        .iter()
+        .filter_map(|shape| match &shape.shape {
+            eframe::egui::Shape::Rect(card) if card.fill == crate::theme::PANEL => {
+                Some(card.rect.width())
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(lines.len() > 1);
+    // The card's edge is outside the room its contents get.
+    let widest = lines.iter().copied().fold(0.0, f32::max);
+    assert!(widest <= crate::widgets::CARD_WIDTH + 30.0, "{widest}");
+    assert!(widest > crate::widgets::CARD_WIDTH - 30.0, "{widest}");
 }

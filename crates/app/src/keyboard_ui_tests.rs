@@ -112,7 +112,7 @@ fn the_file_list_is_one_tab_stop_after_its_headers() {
     let (_dir, mut ui) = app();
     // Start from the search box: three filters, About, five headers, the
     // list.
-    let search = ui.get_by_label("Search name or ID").rect().center();
+    let search = ui.get_by_label("Search name, label or ID").rect().center();
     ui.hover_at(search);
     ui.drag_at(search);
     ui.drop_at(search);
@@ -317,7 +317,7 @@ fn keys_do_not_move_the_list_behind_the_open_profile_list() {
 fn holding_space_ticks_once() {
     let (_dir, mut ui) = app();
     click(&mut ui, "101");
-    click(&mut ui, "Copy to other files");
+    click(&mut ui, "Copy onto other files");
     click(&mut ui, "ID");
     focus(&mut ui, List::Targets);
     let space = |ui: &mut Ui, pressed: bool| {
@@ -391,7 +391,7 @@ fn the_row_with_the_keyboard_is_outlined() {
 fn keys_pressed_in_a_text_box_do_not_move_the_list() {
     let (_dir, mut ui) = app();
     click(&mut ui, "103");
-    let search = ui.get_by_label("Search name or ID").rect().center();
+    let search = ui.get_by_label("Search name, label or ID").rect().center();
     ui.hover_at(search);
     ui.drag_at(search);
     ui.drop_at(search);
@@ -431,10 +431,10 @@ fn ticked(ui: &Ui) -> Vec<u64> {
 fn files_to_copy_onto_are_ticked_from_the_keyboard() {
     let (_dir, mut ui) = app();
     click(&mut ui, "101");
-    click(&mut ui, "Copy to other files");
+    click(&mut ui, "Copy onto other files");
     click(&mut ui, "ID");
     // One stop: the search box, two buttons, four headers, then the list.
-    let search = ui.get_by_label("Search name or ID").rect().center();
+    let search = ui.get_by_label("Search name, label or ID").rect().center();
     ui.hover_at(search);
     ui.drag_at(search);
     ui.drop_at(search);
@@ -468,7 +468,7 @@ fn files_to_copy_onto_are_ticked_from_the_keyboard() {
 fn a_row_searched_away_cannot_be_ticked_from_the_keyboard() {
     let (_dir, mut ui) = app();
     click(&mut ui, "101");
-    click(&mut ui, "Copy to other files");
+    click(&mut ui, "Copy onto other files");
     click(&mut ui, "ID");
     click(&mut ui, "102");
     assert_eq!(ticked(&ui), [102]);
@@ -484,7 +484,7 @@ fn a_row_searched_away_cannot_be_ticked_from_the_keyboard() {
 fn esc_still_leaves_the_copy_screen_after_clicking_a_row() {
     let (_dir, mut ui) = app();
     click(&mut ui, "101");
-    click(&mut ui, "Copy to other files");
+    click(&mut ui, "Copy onto other files");
     click(&mut ui, "ID");
     click(&mut ui, "102");
     assert!(on(&ui, List::Targets));
@@ -499,7 +499,7 @@ fn the_profile_list_and_the_text_boxes_have_names_for_screen_readers() {
     click(&mut ui, "102");
     let role = |label: &str| ui.get_by_label(label).accesskit_node().role();
     assert_eq!(role("Profile"), Role::ComboBox);
-    assert_eq!(role("Search name or ID"), Role::TextInput);
+    assert_eq!(role("Search name, label or ID"), Role::TextInput);
     assert_eq!(role("Account label"), Role::TextInput);
     let list = ui.get_by_label(List::Files.name());
     assert_eq!(list.accesskit_node().role(), Role::ListBox);

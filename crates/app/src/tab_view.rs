@@ -4,34 +4,34 @@ use clone_bay_core::discovery::FileKind;
 use clone_bay_core::tab_order::TabLayout;
 use eframe::egui;
 
-use crate::list_model::screen_title;
+use crate::list_model::{screen_title, tabs_button_label};
 use crate::saving::BACKED_UP_DETAIL;
 use crate::tab_flow::TabFlow;
 use crate::widgets::Request;
-use crate::widgets::{footer, problem_line, save_buttons, save_messages, section, SaveButton};
+use crate::widgets::{
+    footer, named, problem_line, save_buttons, save_messages, section, SaveButton,
+};
 
 /// The width kept for a tab's name, so the buttons line up.
 const NAME_WIDTH: f32 = 260.0;
 
-/// The heading of the screen: whose tabs these are.
+/// The heading of the screen: what the button that opens it says, and whose
+/// tabs these are.
 pub fn title(flow: &TabFlow) -> String {
-    let what = match flow.entry.kind {
-        FileKind::Account => "Overview tabs for",
-        FileKind::Character => "Chat tabs for",
-    };
-    screen_title(what, &flow.entry, flow.name.as_deref())
+    let what = format!("{} for", tabs_button_label(flow.entry.kind));
+    screen_title(&what, &flow.entry, flow.name.as_deref())
 }
 
 /// One line under the heading saying what the lists are.
 pub fn explanation(kind: FileKind) -> &'static str {
     match kind {
         FileKind::Account => {
-            "Each box is one overview window, with its tabs from left to right. Move a tab up \
-             to put it further left."
+            "Each box is one overview window. Its first tab here is the one furthest left in the \
+             game. Move a tab with Left and Right."
         }
         FileKind::Character => {
-            "Each box is one chat window, with its channels from left to right. Move a channel \
-             up to put it further left."
+            "Each box is one chat window. Its first channel here is the one furthest left in the \
+             game. Move a channel with Left and Right."
         }
     }
 }
@@ -58,8 +58,8 @@ pub fn opens_on_text(position: i64) -> String {
 
 /// Something the user pressed in the lists.
 enum Move {
-    Up(usize, usize),
-    Down(usize, usize),
+    Left(usize, usize),
+    Right(usize, usize),
     ToGroup(usize, usize, usize),
 }
 
@@ -114,8 +114,8 @@ pub fn draw(ui: &mut egui::Ui, flow: &mut TabFlow) -> Request {
             }
         });
     match pressed {
-        Some(Move::Up(group, tab)) => flow.move_up(group, tab),
-        Some(Move::Down(group, tab)) => flow.move_down(group, tab),
+        Some(Move::Left(group, tab)) => flow.move_left(group, tab),
+        Some(Move::Right(group, tab)) => flow.move_right(group, tab),
         Some(Move::ToGroup(group, tab, to)) => flow.move_to_group(group, tab, to),
         None => {}
     }
@@ -123,6 +123,11 @@ pub fn draw(ui: &mut egui::Ui, flow: &mut TabFlow) -> Request {
         flow.open_on_first_tab();
     }
     request
+}
+
+/// What a screen reader says for the button that moves a tab.
+pub fn move_name(tab: &str, direction: &str) -> String {
+    format!("Move {tab} {direction}")
 }
 
 /// Draws the tabs of one group. Returns what was pressed, if anything.
@@ -142,14 +147,13 @@ fn tab_rows(ui: &mut egui::Ui, layout: &TabLayout, group: usize) -> Option<Move>
                     ui.add(egui::Label::new(format!("{}. {}", index + 1, tab.label)).truncate());
                 },
             );
-            if ui.add_enabled(index > 0, egui::Button::new("Up")).clicked() {
-                pressed = Some(Move::Up(group, index));
+            let left = ui.add_enabled(index > 0, egui::Button::new("Left"));
+            if named(left, &move_name(&tab.label, "left")).clicked() {
+                pressed = Some(Move::Left(group, index));
             }
-            if ui
-                .add_enabled(index + 1 < tabs.len(), egui::Button::new("Down"))
-                .clicked()
-            {
-                pressed = Some(Move::Down(group, index));
+            let right = ui.add_enabled(index + 1 < tabs.len(), egui::Button::new("Right"));
+            if named(right, &move_name(&tab.label, "right")).clicked() {
+                pressed = Some(Move::Right(group, index));
             }
             if layout.can_move_between_groups() && layout.groups.len() > 1 {
                 let movable = tabs.len() > 1;

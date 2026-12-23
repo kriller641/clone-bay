@@ -6,12 +6,35 @@ use eframe::egui;
 
 use crate::about_flow::{AboutFlow, NO_BACKUPS, REPOSITORY, VERSION};
 use crate::theme;
+use crate::update_flow::UpdateFlow;
 use crate::widgets::Request;
-use crate::widgets::{dot, footer, problem_line, section};
+use crate::widgets::{dot, footer, problem_line, section, CARD_WIDTH};
 
 /// The app's one-line description, as in the README.
 const DESCRIPTION: &str =
     "Copy and edit EVE Online settings files. One portable Windows exe, nothing to install.";
+
+/// The first copy, a step each: the words that stand out, then the rest.
+const FIRST_STEPS: [(&str, &str); 4] = [
+    (
+        "Close EVE and go back to the file list.",
+        " Clone Bay changes nothing while EVE runs.",
+    ),
+    (
+        "Select who to copy from:",
+        " a character or account in the file list.",
+    ),
+    (
+        "Press \"Copy onto other files\",",
+        " choose what to copy and tick the files to copy onto. \"Review\" shows what will happen, \
+         and nothing changes until you press \"Copy now\".",
+    ),
+    (
+        "Then do the other kind too.",
+        " A character's file holds the window layout and chat channels. The overview, shortcuts \
+         and probe formations are in the account's file.",
+    ),
+];
 
 /// What the app does, a line each: the words that stand out, then the
 /// rest. Keep it in step with "What it does" in the README.
@@ -102,7 +125,19 @@ static LICENCE_LINES: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
 /// The height of the box the licence texts scroll in.
 const LICENCE_BOX_HEIGHT: f32 = 320.0;
 
-pub fn draw(ui: &mut egui::Ui, flow: &mut AboutFlow) -> Request {
+/// The widest the page gets: a card's, so the cards across the page and the
+/// two columns below them end at the same edge.
+const PAGE_WIDTH: f32 = CARD_WIDTH;
+
+/// A page narrower than this has one column instead of two.
+const TWO_COLUMNS_FROM: f32 = 860.0;
+
+/// `update` is `None` when the app can't update itself.
+pub fn draw(
+    ui: &mut egui::Ui,
+    flow: &mut AboutFlow,
+    mut update: Option<&mut UpdateFlow>,
+) -> Request {
     let mut request = Request::None;
     // The button first, so it keeps its place at the bottom (see `footer`).
     footer(ui, |ui| {
@@ -115,6 +150,7 @@ pub fn draw(ui: &mut egui::Ui, flow: &mut AboutFlow) -> Request {
         .id_salt("about")
         .auto_shrink([false, false])
         .show(ui, |ui| {
+            ui.set_max_width(ui.available_width().min(PAGE_WIDTH));
             ui.add_space(4.0);
             ui.heading(egui::RichText::new("About Clone Bay").strong());
             ui.add_space(6.0);
@@ -133,14 +169,53 @@ pub fn draw(ui: &mut egui::Ui, flow: &mut AboutFlow) -> Request {
                     flow.open_github();
                 }
             });
-            ui.columns(2, |columns| {
-                what_it_does(&mut columns[0]);
-                why_safe(&mut columns[0]);
-                backups(&mut columns[1], flow);
-                credits(&mut columns[1]);
-            });
+            how_to_start(ui);
+            let left = |ui: &mut egui::Ui| {
+                what_it_does(ui);
+                why_safe(ui);
+            };
+            let mut right = |ui: &mut egui::Ui| {
+                backups(ui, flow);
+                if let Some(update) = &mut update {
+                    updates(ui, update);
+                }
+                credits(ui);
+            };
+            if ui.available_width() < TWO_COLUMNS_FROM {
+                left(ui);
+                right(ui);
+            } else {
+                ui.columns(2, |columns| {
+                    // A column stretches its text to both edges, which is
+                    // harder to read, so the contents get a layout that
+                    // doesn't.
+                    columns[0].vertical(left);
+                    columns[1].vertical(right);
+                });
+            }
         });
     request
+}
+
+fn how_to_start(ui: &mut egui::Ui) {
+    section(ui, Some("How to start"), |ui| {
+        for (number, (lead, rest)) in (1..).zip(FIRST_STEPS) {
+            lead_line(ui, &format!("{number}. {lead}"), rest);
+            ui.add_space(3.0);
+        }
+    });
+}
+
+fn updates(ui: &mut egui::Ui, update: &mut UpdateFlow) {
+    section(ui, Some("Updates"), |ui| {
+        let mut on = update.checking();
+        if ui
+            .checkbox(&mut on, "Check for updates when Clone Bay opens")
+            .changed()
+        {
+            update.set_checking(on);
+        }
+    });
 }
 
 /// A line whose first words stand out.
@@ -186,7 +261,7 @@ fn why_safe(ui: &mut egui::Ui) {
 
 fn backups(ui: &mut egui::Ui, flow: &mut AboutFlow) {
     section(ui, Some("Your backups"), |ui| {
-        let (Some(profile), Some(folder)) = (&flow.profile_name, &flow.backups_folder) else {
+        let (Some(profile), Some(folder)) = (&flow.profile_label, &flow.backups_folder) else {
             ui.label("Backups are kept in each settings profile's folder, in clone-bay-backups.");
             return;
         };

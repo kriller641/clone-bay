@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use egui_kittest::kittest::{NodeT, Queryable};
 
 use crate::about_flow::{REPOSITORY, VERSION};
-use crate::app::test_support::{click, harness_with, press_esc, shows, Ui};
+use crate::app::test_support::{click, harness_with, press_esc, settle, shows, Ui};
 use crate::services::Services;
 use crate::state::test_support::eve_root;
 use crate::state::Screen;
@@ -89,7 +89,7 @@ fn a_page_that_cannot_be_opened_says_why() {
 fn with_no_backups_the_folder_button_is_greyed_out() {
     let root = eve_root();
     let ui = about_page(root.path(), Services::for_tests());
-    ui.get_by_label_contains("Backups for the profile Default are kept in:");
+    ui.get_by_label_contains("Backups for the profile Default  (Tranquility) are kept in:");
     let folder = profile(root.path()).join("clone-bay-backups");
     ui.get_by_label(&folder.display().to_string());
     assert!(ui
@@ -177,4 +177,70 @@ fn with_no_settings_found_the_page_still_opens_and_says_where_backups_go() {
     let ui = about_page(empty.path(), Services::for_tests());
     ui.get_by_label("Backups are kept in each settings profile's folder, in clone-bay-backups.");
     assert!(!shows(&ui, "Open the backup folder"));
+}
+
+#[test]
+fn the_page_starts_with_the_steps_of_a_first_copy() {
+    let root = eve_root();
+    let ui = about_page(root.path(), Services::for_tests());
+    let tops: Vec<f32> = [
+        "How to start",
+        "1. Close EVE and go back to the file list. Clone Bay changes nothing while EVE runs.",
+        "2. Select who to copy from: a character or account in the file list.",
+        "3. Press \"Copy onto other files\", choose what to copy and tick the files to copy onto. \
+         \"Review\" shows what will happen, and nothing changes until you press \"Copy now\".",
+        "4. Then do the other kind too. A character's file holds the window layout and chat \
+         channels. The overview, shortcuts and probe formations are in the account's file.",
+        "What it does",
+    ]
+    .iter()
+    .map(|label| ui.get_by_label(label).rect().top())
+    .collect();
+    assert!(tops.is_sorted(), "{tops:?}");
+    // Without a way to update there is no box about it.
+    assert!(!shows(&ui, "Updates"));
+}
+
+#[test]
+fn in_a_wide_window_the_cards_and_the_columns_end_at_the_same_edge() {
+    let root = eve_root();
+    let mut ui = about_page(root.path(), Services::for_tests());
+    ui.set_size(eframe::egui::vec2(2560.0, 1600.0));
+    settle(&mut ui);
+    // Every card's left and right edge.
+    let cards: Vec<(f32, f32)> = ui
+        .output()
+        .shapes
+        .iter()
+        .filter_map(|shape| match &shape.shape {
+            eframe::egui::Shape::Rect(card)
+                if card.fill == crate::theme::PANEL && card.rect.width() > 300.0 =>
+            {
+                Some((card.rect.left(), card.rect.right()))
+            }
+            _ => None,
+        })
+        .filter(|(left, right)| right - left < 2000.0)
+        .collect();
+    let edge = cards.iter().map(|card| card.1).fold(0.0, f32::max);
+    let first = cards.iter().map(|card| card.0).fold(f32::MAX, f32::min);
+    // Across the page, or in the right-hand column.
+    let ending_there = cards.iter().filter(|card| (card.1 - edge).abs() < 1.0);
+    let (across, right): (Vec<&(f32, f32)>, Vec<_>) =
+        ending_there.partition(|card| card.0 - first < 1.0);
+    assert_eq!((across.len(), right.len()), (2, 2), "{cards:?}");
+}
+
+#[test]
+fn no_text_is_stretched_to_both_edges() {
+    let root = eve_root();
+    let ui = about_page(root.path(), Services::for_tests());
+    let mut texts = 0;
+    for shape in &ui.output().shapes {
+        if let eframe::egui::Shape::Text(text) = &shape.shape {
+            texts += 1;
+            assert!(!text.galley.job.justify, "{:?}", text.galley.text());
+        }
+    }
+    assert!(texts > 20, "{texts}");
 }

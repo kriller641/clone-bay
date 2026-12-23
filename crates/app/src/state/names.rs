@@ -201,12 +201,29 @@ impl State {
         self.save_names();
     }
 
+    /// Whether the "Mark as main" box of a file is ticked. While the
+    /// question about it is open the box shows what was asked for, so the
+    /// click doesn't look ignored.
+    pub fn main_box_ticked(&self, kind: FileKind, id: u64) -> bool {
+        match self.main_prompt {
+            Some((asked_kind, asked_id, make_main)) if (asked_kind, asked_id) == (kind, id) => {
+                make_main
+            }
+            _ => self.main_of(kind) == Some(id),
+        }
+    }
+
     /// The "Mark as main" box of the selected file was clicked.
     ///
     /// Marking a file when there is no main of its kind happens at once.
     /// Unmarking the main, or marking a file when another is the main,
-    /// waits for the user to confirm.
+    /// waits for the user to confirm. Clicking it again before answering
+    /// takes the question back.
     pub fn toggle_main_selected(&mut self) {
+        if self.main_prompt_for_selected().is_some() {
+            self.cancel_main();
+            return;
+        }
         let Some((kind, id)) = self
             .selected_row()
             .map(|row| (row.entry.kind, row.entry.id))

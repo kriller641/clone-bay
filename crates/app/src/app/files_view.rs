@@ -9,27 +9,31 @@ impl App {
         // What applies to the whole profile, then what narrows the list.
         ui.horizontal(|ui| {
             let caption = ui.label("Profile");
-            let current = self
-                .state
-                .selected_profile
-                .and_then(|index| self.state.profiles.get(index))
-                .map_or_else(|| "None".to_owned(), profile_label);
+            let labels = profile_labels(&self.state.profiles);
+            let chosen_now = self.state.selected_profile;
+            let current = chosen_now
+                .and_then(|index| labels.get(index))
+                .map_or("None", String::as_str);
             let mut chosen = None;
             let list = egui::ComboBox::from_id_salt("profile")
                 .selected_text(current)
                 .width(360.0)
                 .show_ui(ui, |ui| {
-                    for (index, profile) in self.state.profiles.iter().enumerate() {
-                        let selected = self.state.selected_profile == Some(index);
+                    let profiles = self.state.profiles.iter().zip(&labels);
+                    for (index, (profile, label)) in profiles.enumerate() {
                         if ui
-                            .selectable_label(selected, profile_label(profile))
+                            .selectable_label(chosen_now == Some(index), label)
+                            .on_hover_text(&profile.install)
                             .clicked()
                         {
                             chosen = Some(index);
                         }
                     }
                 });
-            list.response.labelled_by(caption.id);
+            let list = list.response.labelled_by(caption.id);
+            if let Some(profile) = chosen_now.and_then(|index| self.state.profiles.get(index)) {
+                list.on_hover_text(&profile.install);
+            }
             if let Some(index) = chosen {
                 self.state.select_profile(index);
             }
@@ -44,8 +48,12 @@ impl App {
                 self.state.show_profile_folder();
             }
             if ui
-                .button("Rescan")
-                .on_hover_text("List this profile's files again")
+                .add_enabled(self.state.can_rescan(), egui::Button::new("Rescan"))
+                .on_hover_text(if self.state.profiles.is_empty() {
+                    "Look in the folder below again"
+                } else {
+                    "List this profile's files again"
+                })
                 .clicked()
             {
                 self.state.rescan();
@@ -59,10 +67,10 @@ impl App {
         ui.horizontal(|ui| {
             let search = ui.add(
                 egui::TextEdit::singleline(&mut self.state.search)
-                    .hint_text("Search name or ID")
+                    .hint_text(SEARCH_HINT)
                     .desired_width(200.0),
             );
-            named(search, "Search name or ID");
+            named(search, SEARCH_HINT);
             ui.selectable_value(&mut self.state.filter, KindFilter::All, "All");
             ui.selectable_value(&mut self.state.filter, KindFilter::Characters, "Characters");
             ui.selectable_value(&mut self.state.filter, KindFilter::Accounts, "Accounts");
@@ -265,7 +273,7 @@ impl App {
     /// asks before taking the mark away or moving it from another file.
     pub(super) fn main_box(&mut self, ui: &mut egui::Ui, kind: FileKind, id: u64) {
         let what = kind_label(kind).to_lowercase();
-        let mut marked = self.state.main_of(kind) == Some(id);
+        let mut marked = self.state.main_box_ticked(kind, id);
         let tick = ui
             .checkbox(&mut marked, "Mark as main")
             .on_hover_text(format!(
@@ -312,7 +320,8 @@ impl App {
     fn details_contents(&mut self, ui: &mut egui::Ui) {
         let Some(row) = self.state.selected_row() else {
             ui.add_space(8.0);
-            ui.weak("Select a file to see what it contains.");
+            ui.strong(START_HINT);
+            ui.weak(START_DETAIL);
             return;
         };
         let (kind, id) = (row.entry.kind, row.entry.id);
@@ -418,7 +427,7 @@ impl App {
         }
     }
 
-    /// The box for the user's own name for account `id`. Account IDs can't
+    /// The box for the user's own label for account `id`. Account IDs can't
     /// be looked up, so without one an account is only a number. It is in
     /// the same place whether or not there is a label yet.
     fn label_box(&mut self, ui: &mut egui::Ui, id: u64) {
@@ -429,7 +438,7 @@ impl App {
             // and take the keyboard away mid-word.
             let edit = egui::TextEdit::singleline(self.state.label_draft(id))
                 .id(egui::Id::new(("account label", id)))
-                .hint_text("A name for this account")
+                .hint_text("A label for this account")
                 .desired_width(180.0);
             if named(ui.add(edit), "Account label").lost_focus() {
                 let cancelled = ui.input(|input| input.key_pressed(egui::Key::Escape));
@@ -438,6 +447,11 @@ impl App {
         });
     }
 }
+
+/// Shown beside the list while nothing is selected: the first step.
+pub(super) const START_HINT: &str = "Select a character or account in the list.";
+const START_DETAIL: &str = "To copy settings, select the one to copy from. What you can do with a \
+                            file is shown here once it is selected.";
 
 /// Why an account wants a label.
 const LABEL_HINT: &str = "Add a label below to tell it apart.";
@@ -463,7 +477,7 @@ fn describe(state: &State, row: &Row) -> String {
 /// selected by then). Returns what was chosen.
 fn row_menu(ui: &mut egui::Ui, state: &State, kind: FileKind, id: u64) -> Option<RowAction> {
     let mut chosen = None;
-    let mut marked = state.main_of(kind) == Some(id);
+    let mut marked = state.main_box_ticked(kind, id);
     if ui.checkbox(&mut marked, "Mark as main").changed() {
         chosen = Some(RowAction::ToggleMain);
     }
@@ -479,8 +493,4 @@ fn row_menu(ui: &mut egui::Ui, state: &State, kind: FileKind, id: u64) -> Option
         }
     }
     chosen
-}
-
-fn profile_label(profile: &clone_bay_core::discovery::Profile) -> String {
-    format!("{}  ({})", profile.name, profile.install)
 }

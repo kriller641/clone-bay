@@ -178,7 +178,7 @@ fn overview_tabs_are_reordered_and_saved() {
         "Order overview tabs",
     );
 
-    ui.get_by_label("Overview tabs for account 1");
+    ui.get_by_label("Order overview tabs for account 1");
     ui.get_by_label("Overview window 1");
     ui.get_by_label("Overview window 2");
     ui.get_by_label("1. Combat");
@@ -189,15 +189,18 @@ fn overview_tabs_are_reordered_and_saved() {
     assert!(!flow(&ui).can_save());
     assert!(!shows(&ui, "New order not saved"));
 
-    // The second "Down" belongs to Travel; the first "Up" is Combat's and
-    // can't be pressed.
-    click_nth(&mut ui, "Up", 0);
+    ui.get_by_label(
+        "Each box is one overview window. Its first tab here is the one furthest left in the game. \
+         Move a tab with Left and Right.",
+    );
+    // Combat is first, so it can't go further left.
+    click(&mut ui, "Move Combat left");
     assert_eq!(shown(&ui)[0], ["Combat", "Travel", "Loot"]);
-    click_nth(&mut ui, "Down", 1);
+    click(&mut ui, "Move Travel right");
     assert_eq!(shown(&ui)[0], ["Combat", "Loot", "Travel"]);
     ui.get_by_label("3. Travel");
     ui.get_by_label("New order not saved");
-    click_nth(&mut ui, "Up", 1);
+    click(&mut ui, "Move Loot left");
     assert_eq!(shown(&ui)[0], ["Loot", "Combat", "Travel"]);
 
     save(&mut ui);
@@ -224,7 +227,7 @@ fn an_order_is_not_saved_over_a_file_the_game_changed_after_the_screen_opened() 
         "1",
         "Order overview tabs",
     );
-    click_nth(&mut ui, "Down", 0);
+    click(&mut ui, "Move Combat right");
     // The game saved the same settings again, with a checksum this time.
     let game_bytes = encode(&account(), true).unwrap();
     fs::write(&path, &game_bytes).unwrap();
@@ -294,7 +297,7 @@ fn chat_tabs_are_reordered_and_saved() {
     let dir = profile();
     let path = dir.path().join("core_char_2.dat");
     let mut ui = tab_screen(dir.path(), EveStatus::NotRunning, "2", "Order chat tabs");
-    ui.get_by_label("Chat tabs for character 2");
+    ui.get_by_label("Order chat tabs for character 2");
     ui.get_by_label("Main chat window");
     ui.get_by_label("1. Local");
     ui.get_by_label("2. Corp");
@@ -302,7 +305,7 @@ fn chat_tabs_are_reordered_and_saved() {
     assert!(!shows(&ui, "Move to"));
     assert!(!shows(&ui, "Open on the first tab"));
 
-    click_nth(&mut ui, "Down", 0);
+    click(&mut ui, "Move Local right");
     assert_eq!(shown(&ui), [["Corp", "Local"]]);
     save(&mut ui);
     assert!(flow(&ui).problem.is_none(), "{:?}", flow(&ui).problem);
@@ -319,7 +322,7 @@ fn a_file_with_no_tabs_stored_says_so() {
         "Order overview tabs",
     );
     ui.get_by_label("This file doesn't store any overview windows yet.");
-    assert!(!shows(&ui, "Up"));
+    assert!(!shows(&ui, "Move Combat left"));
     assert!(!flow(&ui).can_save());
 }
 
@@ -339,7 +342,7 @@ fn the_file_list_is_read_again_only_after_a_save() {
     assert_eq!(ui.state().state.rows.len(), listed);
 
     click(&mut ui, "Order overview tabs");
-    click_nth(&mut ui, "Down", 0);
+    click(&mut ui, "Move Combat right");
     save(&mut ui);
     click(&mut ui, "Back to the file list");
     assert_eq!(ui.state().state.rows.len(), listed + 1);
@@ -351,7 +354,7 @@ fn nothing_is_saved_while_eve_is_running() {
     let path = dir.path().join("core_user_1.dat");
     let original = fs::read(&path).unwrap();
     let mut ui = tab_screen(dir.path(), EveStatus::Running, "1", "Order overview tabs");
-    click_nth(&mut ui, "Down", 0);
+    click(&mut ui, "Move Combat right");
     save(&mut ui);
     let problem = flow(&ui).problem.clone().unwrap();
     assert!(problem.starts_with("EVE is running"), "{problem}");
@@ -368,7 +371,7 @@ fn when_eve_cannot_be_checked_the_user_has_to_vouch_for_it() {
     let dir = profile();
     let path = dir.path().join("core_user_1.dat");
     let mut ui = tab_screen(dir.path(), EveStatus::Unknown, "1", "Order overview tabs");
-    click_nth(&mut ui, "Down", 0);
+    click(&mut ui, "Move Combat right");
     save(&mut ui);
     assert!(flow(&ui).saving.needs_eve_confirmation);
     assert!(!flow(&ui).can_save());
@@ -391,7 +394,7 @@ fn the_eve_closed_tick_is_cleared_when_the_save_it_was_given_for_is_refused() {
     let dir = profile();
     let path = dir.path().join("core_user_1.dat");
     let mut ui = tab_screen(dir.path(), EveStatus::Unknown, "1", "Order overview tabs");
-    click_nth(&mut ui, "Down", 0);
+    click(&mut ui, "Move Combat right");
     save(&mut ui);
     click(&mut ui, "I have closed every EVE client");
     assert!(flow(&ui).can_save());
@@ -422,7 +425,7 @@ fn a_file_that_cannot_be_read_shows_why_and_offers_nothing_to_change() {
     assert!(flow.layout.is_none());
     assert!(flow.problem.is_some());
     assert!(!flow.is_dirty());
-    assert!(!shows(&ui, "Up"));
+    assert!(!shows(&ui, "Move Combat left"));
 }
 
 #[test]
@@ -435,12 +438,12 @@ fn moves_that_cannot_be_made_change_nothing() {
         "Order overview tabs",
     );
     let tabs = ui.state_mut().state.tabs_mut().unwrap();
-    tabs.move_up(0, 0);
-    tabs.move_down(0, 2);
+    tabs.move_left(0, 0);
+    tabs.move_right(0, 2);
     tabs.move_to_group(1, 0, 0);
     assert!(!tabs.is_dirty());
-    tabs.move_down(0, 0);
-    tabs.move_up(0, 1);
+    tabs.move_right(0, 0);
+    tabs.move_left(0, 1);
     assert!(!tabs.is_dirty());
     tabs.move_to_group(0, 0, 1);
     assert!(tabs.is_dirty());

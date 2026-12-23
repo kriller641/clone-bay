@@ -621,7 +621,7 @@ impl CopyFlow {
             .count()
     }
 
-    /// Whether "Check files" may be pressed: some file is ticked and
+    /// Whether "Review" may be pressed: some file is ticked and
     /// something is chosen to copy.
     pub fn can_check(&self) -> bool {
         self.ticked() > 0 && self.scope.chooses_something()

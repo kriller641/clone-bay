@@ -38,8 +38,8 @@ first time you run it. Choose "More info", then "Run anyway".
 
 Character, ship and system names are looked up from CCP's public API. Once a
 day the app checks GitHub for a newer version, which it installs with one
-click; untick "Check for updates when Clone Bay opens" to stop that. Nothing
-else leaves your PC.
+click; untick "Check for updates when Clone Bay opens" on the About page to
+stop that. Nothing else leaves your PC.
 
 ## Check a download
 

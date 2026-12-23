@@ -72,7 +72,7 @@ fn services(eve: EveStatus) -> Services {
 fn copy_screen(dir: &Path, eve: EveStatus) -> Ui {
     let mut ui = harness_with(dir, services(eve));
     click(&mut ui, "1");
-    click(&mut ui, "Copy to other files");
+    click(&mut ui, "Copy onto other files");
     assert!(ui.state().state.copy().is_some());
     ui
 }
@@ -85,7 +85,7 @@ fn copy_screen_remembering(dir: &Path, choices: &Path) -> Ui {
     };
     let mut ui = harness_with(dir, services);
     click(&mut ui, "1");
-    click(&mut ui, "Copy to other files");
+    click(&mut ui, "Copy onto other files");
     assert!(ui.state().state.copy().is_some());
     ui
 }
@@ -112,7 +112,7 @@ fn stage_is(ui: &Ui, want: fn(&Stage) -> bool) -> bool {
 }
 
 fn check_files(ui: &mut Ui) {
-    click(ui, "Check files");
+    click(ui, "Review");
     wait_until(ui, |app| app.state.copy().is_some_and(|flow| !flow.busy()));
 }
 
@@ -166,11 +166,8 @@ fn the_whole_copy_flow_from_picking_to_result() {
     );
     click(&mut ui, "3");
     ui.get_by_label("0 files ticked");
-    assert!(ui
-        .get_by_label("Check files")
-        .accesskit_node()
-        .is_disabled());
-    click(&mut ui, "Check files");
+    assert!(ui.get_by_label("Review").accesskit_node().is_disabled());
+    click(&mut ui, "Review");
     assert!(
         stage_is(&ui, |stage| matches!(stage, Stage::Picking)),
         "nothing is ticked yet"
@@ -182,10 +179,7 @@ fn the_whole_copy_flow_from_picking_to_result() {
     ui.get_by_label("2 files ticked");
 
     // Reviewing: says what will happen, and nothing has changed yet.
-    assert!(!ui
-        .get_by_label("Check files")
-        .accesskit_node()
-        .is_disabled());
+    assert!(!ui.get_by_label("Review").accesskit_node().is_disabled());
     check_files(&mut ui);
     assert_eq!(flow(&ui).progress(), (2, 2));
     ui.get_by_label("2 files will be overwritten.");
@@ -205,7 +199,7 @@ fn the_whole_copy_flow_from_picking_to_result() {
     // Done: the settings came from account 1, the layouts stayed put.
     copy_now(&mut ui);
     assert_eq!(flow(&ui).progress(), (2, 2));
-    ui.get_by_label("Copied to 2 files.");
+    ui.get_by_label("Copied onto 2 files.");
     // The review named every file; here they are only listed when asked for.
     ui.get_by_label("Every file was copied onto.");
     assert!(!shows(&ui, "core_user_2.dat"));
@@ -332,7 +326,7 @@ fn when_eve_cannot_be_checked_the_user_must_confirm_it_is_closed() {
     click(&mut ui, "I have closed every EVE client");
     assert!(flow(&ui).can_copy());
     copy_now(&mut ui);
-    ui.get_by_label("Copied to 1 file.");
+    ui.get_by_label("Copied onto 1 file.");
     assert_eq!(contents(dir.path(), "core_user_2.dat"), (1, 2));
 }
 
@@ -347,7 +341,7 @@ fn the_eve_closed_tick_is_cleared_when_the_copy_it_was_given_for_is_refused() {
     };
     let mut ui = harness_with(dir.path(), services);
     click(&mut ui, "1");
-    click(&mut ui, "Copy to other files");
+    click(&mut ui, "Copy onto other files");
     click(&mut ui, "2");
     check_files(&mut ui);
     copy_now(&mut ui);
@@ -386,7 +380,7 @@ fn back_and_cancel_change_nothing() {
     // A file that appears meanwhile isn't listed: cancelling changed
     // nothing, so the list isn't refreshed.
     fs::write(dir.path().join("core_user_7.dat"), b"new").unwrap();
-    click(&mut ui, "Cancel");
+    click(&mut ui, "Back to the file list");
     assert!(ui.state().state.copy().is_none());
     assert_eq!(ui.state().state.rows.len(), 5);
     fs::remove_file(dir.path().join("core_user_7.dat")).unwrap();
@@ -467,7 +461,7 @@ fn a_damaged_file_cannot_be_copied_from() {
     let dir = profile();
     let mut ui = harness_with(dir.path(), services(EveStatus::NotRunning));
     click(&mut ui, "3");
-    click(&mut ui, "Copy to other files");
+    click(&mut ui, "Copy onto other files");
     assert!(ui.state().state.copy().is_none());
 }
 
@@ -476,11 +470,11 @@ fn a_file_with_no_others_of_its_kind_has_nothing_to_copy_onto() {
     let dir = profile();
     let mut ui = harness_with(dir.path(), services(EveStatus::NotRunning));
     click(&mut ui, "9");
-    click(&mut ui, "Copy to other files");
+    click(&mut ui, "Copy onto other files");
     ui.get_by_label("Copy settings from character 9");
     ui.get_by_label("There are no other files of this kind in this profile.");
-    assert!(!shows(&ui, "Check files"));
-    click(&mut ui, "Cancel");
+    assert!(!shows(&ui, "Review"));
+    click(&mut ui, "Back to the file list");
     assert!(ui.state().state.copy().is_none());
 }
 
@@ -614,10 +608,7 @@ fn only_the_ticked_groups_are_copied() {
     untick_all(&mut ui);
     ui.get_by_label("Nothing is chosen to copy.");
     assert!(!flow(&ui).can_check());
-    assert!(ui
-        .get_by_label("Check files")
-        .accesskit_node()
-        .is_disabled());
+    assert!(ui.get_by_label("Review").accesskit_node().is_disabled());
 
     click(&mut ui, "Keyboard shortcuts");
     assert!(!shows(&ui, "Nothing is chosen to copy."));
@@ -627,7 +618,7 @@ fn only_the_ticked_groups_are_copied() {
     ui.get_by_label("Copy the chosen settings");
 
     copy_now(&mut ui);
-    ui.get_by_label("Copied to 1 file.");
+    ui.get_by_label("Copied onto 1 file.");
     assert_eq!(
         tag_in(dir.path(), "core_user_2.dat", "cmd"),
         1,
@@ -704,14 +695,14 @@ fn a_choice_is_remembered_when_the_screen_is_left_without_copying() {
     let choices = memory.path().join("choices.tsv");
 
     let mut ui = copy_screen_remembering(dir.path(), &choices);
-    click(&mut ui, "Cancel");
+    click(&mut ui, "Back to the file list");
     // Nothing was changed, so there is nothing to remember.
     assert!(!choices.exists());
 
-    click(&mut ui, "Copy to other files");
+    click(&mut ui, "Copy onto other files");
     click(&mut ui, "Only what I tick");
     click(&mut ui, "Everything else");
-    click(&mut ui, "Cancel");
+    click(&mut ui, "Back to the file list");
     assert!(ui.state().state.copy().is_none());
     drop(ui);
 
@@ -737,24 +728,24 @@ fn accounts_and_characters_are_remembered_separately() {
 
     let mut ui = copy_screen_remembering(dir.path(), &choices);
     click(&mut ui, "Only what I tick");
-    click(&mut ui, "Cancel");
+    click(&mut ui, "Back to the file list");
     click(&mut ui, "8");
-    click(&mut ui, "Copy to other files");
+    click(&mut ui, "Copy onto other files");
     // The account's choice doesn't reach a character.
     assert!(flow(&ui).scope.everything);
     click(&mut ui, "Only what I tick");
     click(&mut ui, "Chat channels");
-    click(&mut ui, "Cancel");
+    click(&mut ui, "Back to the file list");
     click(&mut ui, "9");
-    click(&mut ui, "Copy to other files");
+    click(&mut ui, "Copy onto other files");
     let chat = flow(&ui).scope.chat.clone().unwrap();
     assert!(!flow(&ui).scope.everything);
     assert!(!chat.ticked);
     // The channels themselves are never remembered: they start ticked.
     assert!(chat.channels.iter().all(|(_, ticked)| *ticked));
-    click(&mut ui, "Cancel");
+    click(&mut ui, "Back to the file list");
     click(&mut ui, "1");
-    click(&mut ui, "Copy to other files");
+    click(&mut ui, "Copy onto other files");
     assert!(!flow(&ui).scope.everything);
     assert!(flow(&ui).scope.chat.is_none());
 }
@@ -778,15 +769,15 @@ fn a_character_with_no_channels_does_not_forget_the_chat_choice() {
     // Chat is left ticked, and something else changed.
     let mut ui = copy_screen_remembering(dir.path(), &choices);
     click(&mut ui, "Only what I tick");
-    click(&mut ui, "Cancel");
+    click(&mut ui, "Back to the file list");
     // Using a character with no channels changes something and saves.
     click(&mut ui, "2");
-    click(&mut ui, "Copy to other files");
+    click(&mut ui, "Copy onto other files");
     click(&mut ui, "Everything else");
     assert!(!flow(&ui).scope.chat.as_ref().unwrap().ticked);
-    click(&mut ui, "Cancel");
+    click(&mut ui, "Back to the file list");
     click(&mut ui, "3");
-    click(&mut ui, "Copy to other files");
+    click(&mut ui, "Copy onto other files");
     assert!(flow(&ui).scope.chat.as_ref().unwrap().ticked);
     assert!(!flow(&ui).scope.everything_else);
 }
@@ -814,7 +805,7 @@ fn a_choice_that_cannot_be_saved_says_so_on_the_file_list() {
     let mut ui = copy_screen_remembering(dir.path(), &in_the_way.join("choices.tsv"));
     assert_eq!(flow(&ui).choice_problem, None);
     click(&mut ui, "Only what I tick");
-    click(&mut ui, "Cancel");
+    click(&mut ui, "Back to the file list");
     assert!(ui.state().state.copy().is_none());
     let problem = ui.state().state.problem.clone().unwrap();
     assert!(
@@ -1122,7 +1113,7 @@ fn sorting_by_name_puts_files_without_a_label_last() {
         state.commit_label_draft();
     }
     click(&mut ui, "1");
-    click(&mut ui, "Copy to other files");
+    click(&mut ui, "Copy onto other files");
     click(&mut ui, "Name");
     assert_eq!(listed_ids(&ui), [4, 2, 3]);
     ui.get_by_label("Alpha");
@@ -1361,7 +1352,7 @@ fn esc_steps_back_from_the_review_then_leaves() {
     press_esc(&mut ui);
     assert!(stage_is(&ui, |stage| matches!(stage, Stage::Picking)));
     ui.get_by_label("1 file ticked");
-    // From choosing files, out to the list, as "Cancel" does.
+    // From choosing files, out to the list, as "Back to the file list" does.
     press_mouse_back(&mut ui);
     assert!(ui.state().state.copy().is_none());
     assert_eq!(
@@ -1392,7 +1383,7 @@ fn a_copy_that_stops_without_a_word_is_reported_and_the_screen_can_be_left() {
     };
     let mut ui = harness_with(dir.path(), services);
     click(&mut ui, "1");
-    click(&mut ui, "Copy to other files");
+    click(&mut ui, "Copy onto other files");
     click(&mut ui, "2");
     check_files(&mut ui);
     click(&mut ui, "Copy now");
@@ -1432,7 +1423,7 @@ fn esc_does_nothing_while_files_are_copied() {
     };
     let mut ui = harness_with(dir.path(), services);
     click(&mut ui, "1");
-    click(&mut ui, "Copy to other files");
+    click(&mut ui, "Copy onto other files");
     click(&mut ui, "2");
     check_files(&mut ui);
     click(&mut ui, "Copy now");
@@ -1457,7 +1448,7 @@ fn the_window_stays_open_while_files_are_copied() {
     };
     let mut ui = harness_with(dir.path(), services);
     click(&mut ui, "1");
-    click(&mut ui, "Copy to other files");
+    click(&mut ui, "Copy onto other files");
     click(&mut ui, "2");
     check_files(&mut ui);
     click(&mut ui, "Copy now");
@@ -1498,7 +1489,7 @@ fn the_buttons_sit_at_the_bottom_on_every_step() {
     let room = |ui: &Ui, label: &str| height - ui.get_by_label(label).rect().bottom();
     let at_bottom = |room: f32| (0.0..=24.0).contains(&room);
 
-    let picking = room(&ui, "Check files");
+    let picking = room(&ui, "Review");
     click(&mut ui, "Tick all shown");
     check_files(&mut ui);
     let reviewing = room(&ui, "Copy now");
@@ -1514,7 +1505,7 @@ fn the_buttons_sit_at_the_bottom_on_every_step() {
 fn copied_with(dir: &Path, services: Services) -> Ui {
     let mut ui = harness_with(dir, services);
     click(&mut ui, "1");
-    click(&mut ui, "Copy to other files");
+    click(&mut ui, "Copy onto other files");
     click(&mut ui, "Tick all shown");
     check_files(&mut ui);
     copy_now(&mut ui);
@@ -1574,9 +1565,9 @@ fn choosing_says_what_this_kind_of_file_holds_and_what_the_other_holds() {
          market settings. The window layout, Neocom, info and dock panels, and orbit distances \
          are in a character file: to copy those too, copy a character as well.",
     );
-    click(&mut ui, "Cancel");
+    click(&mut ui, "Back to the file list");
     click(&mut ui, "9");
-    click(&mut ui, "Copy to other files");
+    click(&mut ui, "Copy onto other files");
     ui.get_by_label(
         "A character file holds the window layout, Neocom, info and dock panels, and orbit \
          distances. The overview, shortcuts, probe formations, sound, graphics and \
@@ -1609,7 +1600,7 @@ fn after_a_copy_the_other_kind_of_file_is_offered_without_picking_one() {
 
     // And the other way round.
     click(&mut ui, "8");
-    click(&mut ui, "Copy to other files");
+    click(&mut ui, "Copy onto other files");
     click(&mut ui, "9");
     check_files(&mut ui);
     assert!(!shows(&ui, "Copy an account too"), "nothing is copied yet");
@@ -1620,8 +1611,8 @@ fn after_a_copy_the_other_kind_of_file_is_offered_without_picking_one() {
 
     // Leaving the ordinary way changes neither the filter nor the search.
     click(&mut ui, "1");
-    click(&mut ui, "Copy to other files");
-    click(&mut ui, "Cancel");
+    click(&mut ui, "Copy onto other files");
+    click(&mut ui, "Back to the file list");
     assert_eq!(ui.state().state.filter, KindFilter::Accounts);
     assert!(ui.state().state.selected_file.is_some());
 }
@@ -1631,7 +1622,7 @@ fn the_other_kind_is_not_offered_when_there_is_none_or_nothing_was_copied() {
     // Only accounts here.
     let dir = seven_accounts();
     let ui = copied_with(dir.path(), services(EveStatus::NotRunning));
-    ui.get_by_label("Copied to 5 files.");
+    ui.get_by_label("Copied onto 5 files.");
     assert!(!shows(&ui, "Copy a character too"));
 
     // A copy that wrote nothing.

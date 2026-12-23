@@ -101,13 +101,15 @@ impl TabFlow {
         self.layout.as_mut()
     }
 
-    pub fn move_up(&mut self, group: usize, tab: usize) {
+    /// Moves a tab one place to the left, as the game shows it. (The core
+    /// counts it as up the list.)
+    pub fn move_left(&mut self, group: usize, tab: usize) {
         if let Some(layout) = self.editable() {
             layout.move_up(group, tab);
         }
     }
 
-    pub fn move_down(&mut self, group: usize, tab: usize) {
+    pub fn move_right(&mut self, group: usize, tab: usize) {
         if let Some(layout) = self.editable() {
             layout.move_down(group, tab);
         }

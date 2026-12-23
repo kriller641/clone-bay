@@ -23,6 +23,7 @@ use crate::list_model::{
     Status,
 };
 use crate::loader::Loader;
+use crate::profile_label::profile_labels;
 use crate::restore_flow::RestoreFlow;
 use crate::services::{Services, Wake};
 use crate::tab_flow::TabFlow;
@@ -322,9 +323,10 @@ impl State {
 
     /// Opens the About page, about the profile the file list shows.
     pub fn open_about(&mut self) {
-        let profile = self
-            .selected_profile
-            .and_then(|index| self.profiles.get(index));
+        let profile = self.selected_profile.and_then(|index| {
+            let label = profile_labels(&self.profiles).into_iter().nth(index)?;
+            Some((self.profiles.get(index)?, label))
+        });
         self.show_screen(Screen::About(AboutFlow::new(
             profile,
             self.services.clone(),
@@ -400,10 +402,21 @@ impl State {
         }
     }
 
-    /// Lists the current profile's files again.
+    /// Whether there is anything to look through again: a profile, or a
+    /// folder that held no settings the last time.
+    pub fn can_rescan(&self) -> bool {
+        self.selected_profile.is_some() || !self.folder_input.trim().is_empty()
+    }
+
+    /// Lists the current profile's files again. With no profile, looks for
+    /// one again in the folder shown, as "Open" beside it does: EVE may have
+    /// been started since.
     pub fn rescan(&mut self) {
         if let Some(index) = self.selected_profile {
             self.select_profile(index);
+        } else if self.can_rescan() {
+            let folder = PathBuf::from(self.folder_input.trim());
+            self.open_folder(&folder);
         }
     }
 
@@ -582,7 +595,7 @@ impl State {
         let mut choices = vec![
             choice(
                 RowAction::Copy,
-                "Copy to other files",
+                "Copy onto other files",
                 "Choose which files, then review before anything changes",
                 usable,
             ),
@@ -604,7 +617,7 @@ impl State {
             choices.push(choice(
                 RowAction::Formations,
                 "Edit probe formations",
-                "Add, change and remove this account's custom probe formations",
+                "Add, change and delete this account's custom probe formations",
                 true,
             ));
         }
@@ -1137,7 +1150,7 @@ mod tests {
         assert_eq!(
             offered(&state),
             [
-                ("Copy to other files", true),
+                ("Copy onto other files", true),
                 ("Edit settings", true),
                 ("Order overview tabs", true),
                 ("Edit probe formations", true),
@@ -1160,7 +1173,7 @@ mod tests {
         assert_eq!(
             offered(&state),
             [
-                ("Copy to other files", false),
+                ("Copy onto other files", false),
                 ("Edit settings", false),
                 ("Order chat tabs", false),
                 ("Restore from a backup", true),

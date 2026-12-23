@@ -342,7 +342,7 @@ pub enum ExecuteError {
          try again. Nothing was changed"
     )]
     EveUnknown,
-    #[error("None of the chosen files can be written. Nothing was changed")]
+    #[error("None of the chosen files can be overwritten. Nothing was changed")]
     NothingToWrite,
     #[error("Backup failed: {0}. Nothing was changed")]
     Backup(WriteError),

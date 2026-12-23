@@ -5,12 +5,13 @@ use clone_bay_core::bundled::{bundled_type_name, scan_group, scan_groups};
 use clone_bay_core::discovery::SettingsFileEntry;
 use clone_bay_core::edit::{
     open, options, read, save, settings_for, timestamp_now, Change, Content, EditError, Kind,
-    Reading, ScanFilter, Setting,
+    Reading, ScanFilter, Setting, Shown,
 };
 use clone_bay_core::names::NameBook;
 use clone_bay_core::safe_write::Fingerprint;
 use clone_bay_core::tab_order::plain_label;
 
+use crate::list_model::format_decimal;
 use crate::saving::Saving;
 use crate::services::Services;
 use crate::services::Wake;
@@ -457,6 +458,69 @@ pub fn parse_decimal(text: &str, min: f64, max: f64) -> Option<f64> {
     text.parse()
         .ok()
         .filter(|x: &f64| x.is_finite() && (min..=max).contains(x))
+}
+
+/// How many of the units shown make one of what is stored, and how many
+/// decimal places are shown.
+fn shown_scale(shown: Shown) -> (f64, i32) {
+    match shown {
+        Shown::Percent => (100.0, 1),
+        Shown::Milliseconds => (1.0, 0),
+    }
+}
+
+/// The unit written after a number.
+pub fn shown_unit(shown: Shown) -> &'static str {
+    match shown {
+        Shown::Percent => "%",
+        Shown::Milliseconds => "ms",
+    }
+}
+
+/// A stored number as the user sees it, rounded to what is worth reading.
+/// Only for showing: the value itself is kept as it is stored.
+///
+/// A number close to an end of its range (`min` and `max`, of what is
+/// stored) gets as many decimals as it takes to tell it from that end.
+/// Shown as the end itself, it would leave no way to ask for the end.
+pub fn shown_number(stored: f64, shown: Shown, (min, max): (f64, f64)) -> String {
+    let (scale, decimals) = shown_scale(shown);
+    let places = 10_f64.powi(decimals);
+    let rounded = (stored * scale * places).round() / places;
+    let end = [min, max]
+        .into_iter()
+        .find(|end| *end != stored && end * scale == rounded);
+    end.and_then(|end| {
+        (1..=MOST_DECIMALS)
+            .map(|decimals| format!("{:.decimals$}", stored * scale))
+            .find(|text| text.parse() != Ok(end * scale))
+    })
+    .unwrap_or_else(|| format_decimal(rounded))
+}
+
+/// As many decimals as a stored number can need to be told from an end of
+/// its range. One closer still is as good as the end.
+const MOST_DECIMALS: usize = 17;
+
+/// Reads a number typed in the unit shown and gives what to store for it.
+/// `range` is of what is stored. What the box showed for the value in the
+/// file (`in_file`) means that very value, not its rounded form, so typing
+/// it again changes nothing.
+pub fn parse_shown(
+    text: &str,
+    shown: Shown,
+    range: (f64, f64),
+    in_file: Option<f64>,
+) -> Option<f64> {
+    let typed = parse_decimal(text, f64::MIN, f64::MAX)?;
+    let same = in_file.filter(|stored| shown_number(*stored, shown, range).parse() == Ok(typed));
+    let (scale, _) = shown_scale(shown);
+    let (min, max) = range;
+    same.or_else(|| {
+        (min * scale..=max * scale)
+            .contains(&typed)
+            .then_some(typed / scale)
+    })
 }
 
 /// The ID for a new scan filter: above every ID in `used`, unless that

@@ -3,7 +3,10 @@
 
 use std::fs;
 use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
 
+use clone_bay_core::platform::EveStatus;
 use eframe::egui;
 use egui_kittest::kittest::{NodeT, Queryable};
 
@@ -11,7 +14,7 @@ use crate::app::test_support::{click, harness_with, settle, shows, wait_until, U
 use crate::app::MIN_WINDOW_SIZE;
 use crate::list_keys::List;
 use crate::services::test_support::{fake_updater, FakeNames};
-use crate::services::Services;
+use crate::services::{EveHint, Services};
 use crate::state::test_support::SMALL_SETTINGS;
 
 const LONG_LABEL: &str = "Mining account with the three Bricktop miners and the hauler";
@@ -36,12 +39,22 @@ fn profile() -> tempfile::TempDir {
     dir
 }
 
-/// The app with nothing looked up (no connection) and the update box shown.
+/// The app with nothing looked up (no connection), able to update itself.
 fn app(dir: &Path, data: &Path) -> Ui {
+    app_while(dir, data, EveStatus::NotRunning)
+}
+
+/// [`app`], with EVE running or not.
+fn app_while(dir: &Path, data: &Path, eve: EveStatus) -> Ui {
     let (updater, _, _) = fake_updater(data, "0.1.4");
     let services = Services {
         updater: Some(updater),
         name_source: FakeNames::offline(),
+        eve_hint: Some(EveHint {
+            status: Arc::new(move || eve),
+            every: Duration::from_millis(5),
+            every_in_background: Duration::from_millis(5),
+        }),
         ..Services::for_tests()
     };
     let mut ui = harness_with(dir, services);
@@ -120,7 +133,6 @@ fn status_bar(ui: &Ui) -> Vec<(String, egui::Rect)> {
         "Files are only changed when you copy, save or restore, and are backed up first.",
         "Version 0.1.4",
         "About",
-        "Check for updates when Clone Bay opens",
     ]
     .iter()
     .filter_map(|label| Some(((*label).to_owned(), ui.query_by_label(label)?.rect())))
@@ -146,19 +158,14 @@ fn status_bar_texts_never_overlap_at_any_width() {
         }
         assert!(shown.first().unwrap().1.left() >= 0.0, "at {width}");
         assert!(shown.last().unwrap().1.right() <= width, "at {width}");
-        // These four matter at every width.
-        for label in [
-            "55 files",
-            "Couldn't look up character names",
-            "About",
-            "Check for updates when Clone Bay opens",
-        ] {
+        // These three matter at every width.
+        for label in ["55 files", "Couldn't look up character names", "About"] {
             assert!(shows(&ui, label), "{label} is missing at {width}");
         }
         width += 10.0;
     }
     // With room to spare, nothing is left out.
-    assert_eq!(status_bar(&ui).len(), 6);
+    assert_eq!(status_bar(&ui).len(), 5);
 }
 
 #[test]
@@ -194,13 +201,17 @@ fn the_copy_list_stays_clear_of_the_buttons_in_the_smallest_window() {
     smallest(&mut ui);
     open_copy(&mut ui, 101);
 
-    let buttons = rect(&ui, "Check files");
+    let buttons = rect(&ui, "Review");
     assert!(window().contains_rect(buttons), "{buttons:?}");
     // The rows, as the list itself reports the room they have.
     let rows = rect(&ui, List::Targets.name());
     assert!(rows.bottom() <= buttons.top(), "{rows:?} {buttons:?}");
     assert!(rows.height() >= 2.0 * crate::theme::ROW_HEIGHT, "{rows:?}");
-    for label in ["Tick all shown", "Untick all shown", "Search name or ID"] {
+    for label in [
+        "Tick all shown",
+        "Untick all shown",
+        "Search name, label or ID",
+    ] {
         let shown = rect(&ui, label);
         assert!(window().contains_rect(shown), "{label}: {shown:?}");
     }
@@ -219,10 +230,7 @@ fn the_copy_list_stays_clear_of_the_buttons_in_the_smallest_window() {
     click(&mut ui, "Only what I tick");
     click(&mut ui, "Everything else");
     assert!(!ui.state().state.copy().unwrap().scope.everything_else);
-    assert!(!ui
-        .get_by_label("Check files")
-        .accesskit_node()
-        .is_disabled());
+    assert!(!ui.get_by_label("Review").accesskit_node().is_disabled());
 }
 
 /// Turns the mouse wheel by `points` with the pointer at `at`.
@@ -248,7 +256,7 @@ fn a_review_of_fifty_files_can_be_scrolled_to_the_last() {
     click(&mut ui, "Tick all shown");
     // Skipped, so it comes last.
     fs::write(dir.path().join("core_user_120.dat"), b"damaged").unwrap();
-    click(&mut ui, "Check files");
+    click(&mut ui, "Review");
     wait_until(&mut ui, |app| {
         app.state.copy().is_some_and(|flow| !flow.busy())
     });
@@ -269,4 +277,86 @@ fn a_review_of_fifty_files_can_be_scrolled_to_the_last() {
         .rect();
     assert!(reason.right() <= window().right(), "{reason:?}");
     assert!(reason.left() >= last.right(), "{reason:?} {last:?}");
+}
+
+#[test]
+fn every_screen_fits_the_smallest_window_with_the_eve_notice_showing() {
+    const NOTICE: &str = "EVE is running. Close it before you copy, save or restore.";
+    let (dir, data) = (profile(), tempfile::tempdir().unwrap());
+    let mut ui = app_while(dir.path(), data.path(), EveStatus::Running);
+    wait_until(&mut ui, |app| app.state.eve_seems_to_run());
+    smallest(&mut ui);
+    let notice = rect(&ui, NOTICE);
+    assert!(window().contains_rect(notice), "{notice:?}");
+    // Rows of the list are still in sight between the notice and the status bar.
+    let rows = rect(&ui, List::Files.name());
+    assert!(rows.height() >= 3.0 * crate::theme::ROW_HEIGHT, "{rows:?}");
+    assert!(rows.bottom() <= rect(&ui, "About").top(), "{rows:?}");
+
+    let state = &mut ui.state_mut().state;
+    let row = state.rows.iter().find(|row| row.entry.id == 101).unwrap();
+    state.selected_file = Some(row.entry.path.clone());
+    settle(&mut ui);
+    let screens: [(&str, &[&str]); 5] = [
+        ("Copy onto other files", &["Review", "0 files ticked"]),
+        ("Edit settings", &["Save changes", "Discard changes"]),
+        ("Order overview tabs", &["Save changes", "Discard changes"]),
+        (
+            "Edit probe formations",
+            &["Save changes", "Discard changes"],
+        ),
+        ("Restore from a backup", &["Restore this backup"]),
+    ];
+    for (button, controls) in screens {
+        click(&mut ui, button);
+        for label in controls.iter().chain(&[NOTICE, "Back to the file list"]) {
+            let shown = rect(&ui, label);
+            assert!(
+                window().contains_rect(shown),
+                "{button}, {label}: {shown:?}"
+            );
+        }
+        ui.state_mut().state.close_screen();
+        settle(&mut ui);
+    }
+    // The review has the most buttons in its footer.
+    open_copy(&mut ui, 101);
+    click(&mut ui, "Tick all shown");
+    click(&mut ui, "Review");
+    wait_until(&mut ui, |app| {
+        app.state.copy().is_some_and(|flow| !flow.busy())
+    });
+    for label in ["Copy now", "Back", "Back to the file list", NOTICE] {
+        let shown = rect(&ui, label);
+        assert!(window().contains_rect(shown), "{label}: {shown:?}");
+    }
+}
+
+#[test]
+fn everything_on_the_about_page_can_be_reached_in_the_smallest_window() {
+    let (dir, data) = (profile(), tempfile::tempdir().unwrap());
+    let mut ui = app(dir.path(), data.path());
+    smallest(&mut ui);
+    click(&mut ui, "About");
+    let back = rect(&ui, "Back to the file list");
+    assert!(window().contains_rect(back), "{back:?}");
+    for label in [
+        "How to start",
+        "What it does",
+        "Why it's safe",
+        "Your backups",
+        "Check for updates when Clone Bay opens",
+        "Full licence texts",
+        "Clone Bay is free software under the MIT licence.",
+    ] {
+        ui.get_by_label(label).scroll_to_me();
+        ui.run_steps(30);
+        let shown = rect(&ui, label);
+        assert!(shown.bottom() <= back.top(), "{label}: {shown:?}");
+        assert!(shown.right() <= window().right(), "{label}: {shown:?}");
+    }
+    // One column: the backups come below what the app does, not beside it.
+    let (does, backups) = (rect(&ui, "What it does"), rect(&ui, "Your backups"));
+    assert_eq!(does.left(), backups.left());
+    assert!(backups.top() > does.bottom());
 }
