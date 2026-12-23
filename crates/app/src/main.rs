@@ -41,6 +41,7 @@ mod restore_flow;
 #[cfg(test)]
 mod restore_ui_tests;
 mod restore_view;
+mod save_lock;
 mod saving;
 mod services;
 #[cfg(test)]

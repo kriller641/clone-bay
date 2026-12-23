@@ -12,6 +12,7 @@ use crate::edit_flow::{
 };
 use crate::list_model::screen_title;
 use crate::list_model::{counted, format_decimal};
+use crate::save_lock::SaveLock;
 use crate::saving::BACKED_UP_DETAIL;
 use crate::theme;
 use crate::widgets::Request;
@@ -30,6 +31,8 @@ pub fn title(flow: &EditFlow) -> String {
 
 pub fn draw(ui: &mut egui::Ui, flow: &mut EditFlow, names: &NameBook) -> Request {
     let mut request = Request::None;
+    let mut save = false;
+    let lock = SaveLock::new(ui, flow.busy());
     ui.add_space(4.0);
     ui.heading(egui::RichText::new(title(flow)).strong());
     ui.add_space(6.0);
@@ -44,7 +47,7 @@ pub fn draw(ui: &mut egui::Ui, flow: &mut EditFlow, names: &NameBook) -> Request
         let unsaved =
             (changes > 0).then(|| format!("{} not saved", counted(changes, "change", "changes")));
         match save_buttons(ui, flow.busy(), flow.can_save(), flow.is_dirty(), unsaved) {
-            Some(SaveButton::Save) => flow.save(),
+            Some(SaveButton::Save) => save = true,
             Some(SaveButton::Discard) => flow.discard(),
             Some(SaveButton::Back) => request = Request::Close,
             None => {}
@@ -52,39 +55,37 @@ pub fn draw(ui: &mut egui::Ui, flow: &mut EditFlow, names: &NameBook) -> Request
     });
     // The ship picked from a distance list's "Add ship" on this frame.
     let mut add = None;
+    let rows = flow.rows_mut();
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
+            lock.apply(ui);
             // Rows that share a heading are drawn together as one section.
             let mut start = 0;
-            while start < flow.rows.len() {
-                let heading = flow.rows[start].setting.heading;
-                let length = flow.rows[start..]
+            while start < rows.len() {
+                let heading = rows[start].setting.heading;
+                let length = rows[start..]
                     .iter()
                     .take_while(|row| row.setting.heading == heading)
                     .count();
                 let end = start + length;
-                let lists = matches!(flow.rows[start].setting.kind, Kind::Distances { .. });
+                let lists = matches!(rows[start].setting.kind, Kind::Distances { .. });
                 if lists {
                     // Each distance list is long enough to be a card of its
                     // own, under the heading they share.
                     section_title(ui, heading);
                     ui.add_space(4.0);
-                    for index in start..end {
+                    for (index, row) in (start..end).zip(&mut rows[start..end]) {
                         section(ui, None, |ui| {
-                            if let Some((type_id, name)) =
-                                setting_row(ui, &mut flow.rows[index], names)
-                            {
+                            if let Some((type_id, name)) = setting_row(ui, row, names) {
                                 add = Some((index, type_id, name));
                             }
                         });
                     }
                 } else {
                     section(ui, Some(heading), |ui| {
-                        for index in start..end {
-                            if let Some((type_id, name)) =
-                                setting_row(ui, &mut flow.rows[index], names)
-                            {
+                        for (index, row) in (start..end).zip(&mut rows[start..end]) {
+                            if let Some((type_id, name)) = setting_row(ui, row, names) {
                                 add = Some((index, type_id, name));
                             }
                         }
@@ -95,6 +96,10 @@ pub fn draw(ui: &mut egui::Ui, flow: &mut EditFlow, names: &NameBook) -> Request
         });
     if let Some((row, type_id, name)) = add {
         flow.add_type(row, type_id, name);
+    }
+    if save {
+        // Last, so that what was typed on this same frame is saved too.
+        flow.save();
     }
     request
 }

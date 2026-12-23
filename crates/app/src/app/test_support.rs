@@ -5,7 +5,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::Harness;
 
 use super::App;
@@ -129,6 +129,11 @@ pub fn press_mouse_back(harness: &mut Ui) {
         });
     }
     settle(harness);
+}
+
+/// Whether the control showing `label` is greyed out or locked.
+pub fn disabled(ui: &Ui, label: &str) -> bool {
+    ui.get_by_label(label).accesskit_node().is_disabled()
 }
 
 pub fn shows(harness: &Ui, label: &str) -> bool {

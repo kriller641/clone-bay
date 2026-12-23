@@ -11,6 +11,7 @@ use crate::formation_flow::{
 };
 use crate::list_model::screen_title;
 use crate::list_model::{counted, format_decimal};
+use crate::save_lock::SaveLock;
 use crate::saving::BACKED_UP_DETAIL;
 use crate::viewer::{self, Camera, Picked};
 use crate::widgets::Request;
@@ -77,6 +78,8 @@ const RANGE_BOX_WIDTH: f32 = 64.0;
 
 pub fn draw(ui: &mut egui::Ui, flow: &mut FormationFlow) -> Request {
     let mut request = Request::None;
+    let mut save = false;
+    let lock = SaveLock::new(ui, flow.busy());
     ui.add_space(4.0);
     ui.heading(egui::RichText::new(title(flow)).strong());
     ui.add_space(6.0);
@@ -110,7 +113,7 @@ pub fn draw(ui: &mut egui::Ui, flow: &mut FormationFlow) -> Request {
         save_messages(ui, &mut flow.saving, saved, Some(BACKED_UP_DETAIL));
         let unsaved = flow.is_dirty().then(|| "Changes not saved".to_owned());
         match save_buttons(ui, flow.busy(), flow.can_save(), flow.is_dirty(), unsaved) {
-            Some(SaveButton::Save) => flow.save(),
+            Some(SaveButton::Save) => save = true,
             Some(SaveButton::Discard) => flow.discard(),
             Some(SaveButton::Back) => request = Request::Close,
             None => {}
@@ -136,7 +139,7 @@ pub fn draw(ui: &mut egui::Ui, flow: &mut FormationFlow) -> Request {
                         .max_height(body_height)
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
-                            formation_list(ui, flow);
+                            formation_list(ui, flow, lock);
                             ui.add_space(10.0);
                             picture(ui, flow, body_height);
                         });
@@ -151,6 +154,7 @@ pub fn draw(ui: &mut egui::Ui, flow: &mut FormationFlow) -> Request {
                         .max_height(body_height)
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
+                            lock.apply(ui);
                             formation_editor(ui, flow, &mut typing, &mut step);
                         });
                 });
@@ -158,6 +162,10 @@ pub fn draw(ui: &mut egui::Ui, flow: &mut FormationFlow) -> Request {
     }
     let now = ui.input(|input| input.time);
     flow.finish_frame(before, typing, step, now);
+    if save {
+        // Last, so that what was typed on this same frame is saved too.
+        flow.save();
+    }
     request
 }
 
@@ -169,8 +177,9 @@ fn visible_bars() -> egui::style::ScrollStyle {
     }
 }
 
-/// The left half: the formations, and adding and removing them.
-fn formation_list(ui: &mut egui::Ui, flow: &mut FormationFlow) {
+/// The left half: the formations, and adding and removing them. During a
+/// save another can still be looked at or copied to the clipboard.
+fn formation_list(ui: &mut egui::Ui, flow: &mut FormationFlow, lock: SaveLock) {
     ui.strong("Formations");
     let in_use = flow.formations.selected;
     let mut chosen = None;
@@ -198,6 +207,7 @@ fn formation_list(ui: &mut egui::Ui, flow: &mut FormationFlow) {
     }
     ui.add_space(6.0);
     ui.horizontal(|ui| {
+        lock.apply(ui);
         let mut preset = None;
         egui::ComboBox::from_id_salt("add formation")
             .selected_text("Add a formation")
@@ -247,6 +257,8 @@ fn formation_list(ui: &mut egui::Ui, flow: &mut FormationFlow) {
         {
             flow.copy_all();
         }
+        // The last in this row, so only this button is locked.
+        lock.apply(ui);
         if ui
             .button("Paste from clipboard")
             .on_hover_text(
@@ -352,18 +364,18 @@ pub fn nudge_name(probe: usize, direction: &str) -> String {
 
 /// The Undo and Redo buttons. They sit with the tools that change a
 /// formation, not with Save at the bottom.
-fn history_buttons(ui: &mut egui::Ui, can_undo: bool, can_redo: bool) -> Option<Step> {
+fn history_buttons(ui: &mut egui::Ui, has_undo: bool, has_redo: bool) -> Option<Step> {
     let mut step = None;
     ui.horizontal(|ui| {
         if ui
-            .add_enabled(can_undo, egui::Button::new("Undo"))
+            .add_enabled(has_undo, egui::Button::new("Undo"))
             .on_hover_text("Take back the last change (Ctrl+Z)")
             .clicked()
         {
             step = Some(Step::Undo);
         }
         if ui
-            .add_enabled(can_redo, egui::Button::new("Redo"))
+            .add_enabled(has_redo, egui::Button::new("Redo"))
             .on_hover_text("Put back what was undone (Ctrl+Y)")
             .clicked()
         {
@@ -382,11 +394,11 @@ fn formation_editor(
     typing: &mut bool,
     step: &mut Option<Step>,
 ) {
-    let (can_undo, can_redo) = (flow.can_undo(), flow.can_redo());
+    let (has_undo, has_redo) = (flow.has_undo(), flow.has_redo());
     let Some(id) = flow.current else {
         ui.weak("Add a formation, or pick one on the left.");
         // Still offered here, so deleting the last formation can be undone.
-        *step = history_buttons(ui, can_undo, can_redo);
+        *step = history_buttons(ui, has_undo, has_redo);
         return;
     };
     let stores_choice = flow.formations.selected.is_some();
@@ -586,7 +598,7 @@ fn formation_editor(
             }
         }
     });
-    *step = history_buttons(ui, can_undo, can_redo);
+    *step = history_buttons(ui, has_undo, has_redo);
     ui.add_space(4.0);
 
     // The note wraps at the edge of what is in view. This is inside an area

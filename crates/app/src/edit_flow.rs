@@ -189,7 +189,9 @@ pub struct EditFlow {
     pub entry: SettingsFileEntry,
     /// The character's name or the account's label, when there is one.
     pub name: Option<String>,
-    pub rows: Vec<Row>,
+    rows: Vec<Row>,
+    /// What [`rows_mut`](Self::rows_mut) hands out while a save runs.
+    locked_rows: Vec<Row>,
     /// What the file held when it was opened or last saved. A save is
     /// refused once it holds anything else.
     opened_as: Option<Fingerprint>,
@@ -211,6 +213,7 @@ impl EditFlow {
             entry: entry.clone(),
             name,
             rows: Vec::new(),
+            locked_rows: Vec::new(),
             opened_as: None,
             problem: None,
             saving: Saving::new(services, wake),
@@ -234,6 +237,40 @@ impl EditFlow {
                 self.rows.clear();
                 self.opened_as = None;
                 self.problem = Some(error.to_string());
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub fn rows(&self) -> &[Row] {
+        &self.rows
+    }
+
+    /// The settings, to draw and to change. While a save runs this is a copy
+    /// that is thrown away: the screen shows what the file holds once the
+    /// save is done, so a change made meanwhile would be lost.
+    pub fn rows_mut(&mut self) -> &mut [Row] {
+        if self.busy() {
+            self.locked_rows.clone_from(&self.rows);
+            &mut self.locked_rows
+        } else {
+            &mut self.rows
+        }
+    }
+
+    /// Shows what the file holds after a save. What isn't part of the
+    /// settings stays as it was: a ship's name half typed, or a filter that
+    /// is open.
+    fn show_saved(&mut self) {
+        let before = std::mem::take(&mut self.rows);
+        self.reload();
+        for old in before {
+            let same = |row: &&mut Row| row.setting.id == old.setting.id;
+            if let Some(row) = self.rows.iter_mut().find(same) {
+                row.add_input = old.add_input;
+                row.add_note = old.add_note;
+                row.confirm_clear = old.confirm_clear;
+                row.open_filter = old.open_filter;
             }
         }
     }
@@ -321,7 +358,7 @@ impl EditFlow {
     /// for the user to change. A type already in the list is not added
     /// twice.
     pub fn add_type(&mut self, row: usize, type_id: u64, name: &str) {
-        let Some(target) = self.rows.get_mut(row) else {
+        let Some(target) = self.rows_mut().get_mut(row) else {
             return;
         };
         let Some(Content::Distances(entries)) = &mut target.draft else {
@@ -343,8 +380,7 @@ impl EditFlow {
     /// Applies the result of a save, if it has finished.
     pub fn poll(&mut self) {
         match self.saving.poll() {
-            // Show what the file holds now.
-            Some(Ok(())) => self.reload(),
+            Some(Ok(())) => self.show_saved(),
             Some(Err(problem)) => self.problem = Some(problem),
             None => {}
         }

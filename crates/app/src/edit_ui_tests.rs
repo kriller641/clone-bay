@@ -14,8 +14,8 @@ use eframe::egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
 
 use crate::app::test_support::{
-    click, closing, harness_with, press_esc, press_mouse_back, press_window_close, settle, shows,
-    wait_for_files, wait_until, Ui,
+    click, closing, disabled, harness_with, press_esc, press_mouse_back, press_window_close,
+    settle, shows, wait_for_files, wait_until, Ui,
 };
 use crate::edit_flow::EditFlow;
 use crate::services::test_support::{EveGate, FakeNames};
@@ -131,7 +131,7 @@ fn on_disk(dir: &Path, file: &str, kind: FileKind, id: &str) -> Reading {
 
 fn set_draft(ui: &mut Ui, id: &str, content: Content) {
     let row = flow_mut(ui)
-        .rows
+        .rows_mut()
         .iter_mut()
         .find(|row| row.setting.id == id)
         .unwrap();
@@ -255,7 +255,7 @@ fn a_setting_the_file_did_not_store_is_only_written_if_touched() {
     // Showing a starting value for it is not a change.
     let trails = |ui: &Ui| {
         flow(ui)
-            .rows
+            .rows()
             .iter()
             .find(|row| row.setting.id == "trails")
             .cloned()
@@ -349,7 +349,7 @@ fn a_file_the_game_changed_after_the_screen_opened_is_not_saved_over() {
     assert!(!shows(&ui, CHANGED_SINCE_OPENED));
     assert_eq!(
         flow(&ui)
-            .rows
+            .rows()
             .iter()
             .find(|row| row.setting.id == "auto_target_back")
             .unwrap()
@@ -515,7 +515,7 @@ fn a_file_that_cannot_be_opened_says_why() {
     ui.get_by_label(
         "Can't read core_user_1.dat: can't decode it (not a marshal stream (bad signature)).",
     );
-    assert!(flow(&ui).rows.is_empty());
+    assert!(flow(&ui).rows().is_empty());
     assert!(!flow(&ui).can_save());
 }
 
@@ -664,7 +664,7 @@ fn clearing_a_distance_list_asks_first() {
     let dir = profile();
     let mut ui = edit_screen(dir.path(), EveStatus::NotRunning, "2");
     let orbit = |ui: &Ui| {
-        let rows = &flow(ui).rows;
+        let rows = flow(ui).rows();
         let row = rows
             .iter()
             .find(|row| row.setting.id == "orbit_distances")
@@ -726,7 +726,7 @@ fn clearing_a_distance_list_asks_first() {
 }
 
 fn orbit_row(ui: &Ui) -> (usize, crate::edit_flow::Row) {
-    let rows = &flow(ui).rows;
+    let rows = flow(ui).rows();
     let index = rows
         .iter()
         .position(|row| row.setting.id == "orbit_distances")
@@ -746,7 +746,7 @@ fn a_ship_picked_from_the_built_in_list_starts_at_500_metres() {
     assert!(ui.query_all_by_label(first).next().is_some());
     assert!(ui.query_all_by_label(hint).next().is_none());
     let (index, _) = orbit_row(&ui);
-    flow_mut(&mut ui).rows[index].add_input = "machar".to_owned();
+    flow_mut(&mut ui).rows_mut()[index].add_input = "machar".to_owned();
     settle(&mut ui);
     // How to add one is shown beside the box without hovering, never as a
     // tooltip that would cover the ships offered.
@@ -792,7 +792,7 @@ fn a_distance_list_explains_its_limits_and_says_when_it_is_empty() {
 
     let empty_before = ui.query_all_by_label("None yet.").count();
     let (index, _) = orbit_row(&ui);
-    flow_mut(&mut ui).rows[index].draft = Some(Content::Distances(Vec::new()));
+    flow_mut(&mut ui).rows_mut()[index].draft = Some(Content::Distances(Vec::new()));
     settle(&mut ui);
     assert_eq!(ui.query_all_by_label("None yet.").count(), empty_before + 1);
 }
@@ -821,7 +821,7 @@ fn the_already_in_the_list_note_goes_once_something_else_is_typed() {
     let dir = profile();
     let mut ui = edit_screen(dir.path(), EveStatus::NotRunning, "2");
     let (index, _) = orbit_row(&ui);
-    flow_mut(&mut ui).rows[index].add_input = "Rav".to_owned();
+    flow_mut(&mut ui).rows_mut()[index].add_input = "Rav".to_owned();
     flow_mut(&mut ui).add_type(index, 638, "Raven");
     settle(&mut ui);
     ui.get_by_label("Raven is already in the list.");
@@ -836,7 +836,7 @@ fn typing_something_no_ship_is_called_says_so() {
     let dir = profile();
     let mut ui = edit_screen(dir.path(), EveStatus::NotRunning, "2");
     let (index, _) = orbit_row(&ui);
-    flow_mut(&mut ui).rows[index].add_input = "zzzzqq".to_owned();
+    flow_mut(&mut ui).rows_mut()[index].add_input = "zzzzqq".to_owned();
     settle(&mut ui);
     ui.get_by_label("No ship or structure has that in its name.");
 }
@@ -889,7 +889,7 @@ fn a_typed_distance_changes_the_setting_within_its_limits() {
     let mut ui = edit_screen(dir.path(), EveStatus::NotRunning, "2");
     let orbit = |ui: &Ui| {
         let row = flow(ui)
-            .rows
+            .rows()
             .iter()
             .find(|row| row.setting.id == "orbit_distances")
             .unwrap();
@@ -920,7 +920,7 @@ fn number_settings_are_typed_and_held_to_their_range() {
     let dir = profile();
     let mut ui = edit_screen(dir.path(), EveStatus::NotRunning, "1");
     let draft = |ui: &Ui, id: &str| {
-        let row = flow(ui).rows.iter().find(|row| row.setting.id == id);
+        let row = flow(ui).rows().iter().find(|row| row.setting.id == id);
         row.unwrap().draft.clone()
     };
     let Some(Content::Number(before)) = draft(&ui, "window_transparency") else {
@@ -964,7 +964,7 @@ fn a_whole_number_is_typed_and_typing_the_same_value_is_not_a_change() {
     let dir = profile();
     let mut ui = edit_screen(dir.path(), EveStatus::NotRunning, "1");
     let row = |ui: &Ui, id: &str| {
-        let row = flow(ui).rows.iter().find(|row| row.setting.id == id);
+        let row = flow(ui).rows().iter().find(|row| row.setting.id == id);
         row.unwrap().clone()
     };
     // The file holds 2 for "auto target back" and 0.25 for transparency.
@@ -990,7 +990,7 @@ fn typing_a_distance_that_is_already_there_is_not_a_change() {
     let mut ui = edit_screen(dir.path(), EveStatus::NotRunning, "2");
     type_into(&mut ui, "20000", "20000");
     let orbit = flow(&ui)
-        .rows
+        .rows()
         .iter()
         .find(|row| row.setting.id == "orbit_distances")
         .unwrap();
@@ -1285,7 +1285,7 @@ fn stored_filters(dir: &Path) -> Vec<clone_bay_core::edit::ScanFilter> {
 
 fn filters_row(ui: &Ui) -> crate::edit_flow::Row {
     flow(ui)
-        .rows
+        .rows()
         .iter()
         .find(|row| row.setting.id == "probe_scan_filters")
         .cloned()
@@ -1582,29 +1582,202 @@ fn save_and_leave_stays_with_the_changes_when_the_save_is_refused() {
     assert!(flow(&ui).is_dirty());
 }
 
-#[test]
-fn save_and_leave_stays_when_refused_even_with_nothing_left_to_save() {
-    let dir = profile();
-    let file = dir.path().join("core_user_1.dat");
+/// The edit screen on the file with this ID, where a save waits until the
+/// gate opens.
+fn slow_screen(dir: &Path, id: &str) -> (Ui, EveGate) {
     let gate = EveGate::default();
     let held = Services {
         eve_status: gate.eve_status(),
         ..services(EveStatus::NotRunning)
     };
-    let mut ui = asked_to_leave(dir.path(), held);
-    click(&mut ui, "Save and leave");
-    assert!(flow(&ui).busy());
-    // While the save runs the change is put back by hand, and the file
-    // turns into another, which refuses the save.
+    let mut ui = harness_with(dir, held);
+    click(&mut ui, id);
+    click(&mut ui, "Edit settings");
+    (ui, gate)
+}
+
+fn draft(ui: &Ui, id: &str) -> Option<Content> {
+    let row = flow(ui).rows().iter().find(|row| row.setting.id == id);
+    row.unwrap().draft.clone()
+}
+
+/// The box that shows `value`.
+fn box_disabled(ui: &Ui, value: &str) -> bool {
+    ui.get_all_by_value(value)
+        .find(|node| node.accesskit_node().role() == Role::TextInput)
+        .unwrap()
+        .accesskit_node()
+        .is_disabled()
+}
+
+/// Presses "Save changes" without the pointer, as a screen reader does, so
+/// the box being typed in keeps the keyboard.
+fn press_save(ui: &mut Ui) {
+    ui.get_by_label("Save changes").click_accesskit();
+}
+
+fn keyboard_on(ui: &Ui) -> Option<egui::Id> {
+    ui.ctx.memory(|memory| memory.focused())
+}
+
+#[test]
+fn nothing_can_be_changed_while_a_save_runs() {
+    let dir = profile();
+    let (mut ui, gate) = slow_screen(dir.path(), "1");
     click(&mut ui, "Camera shake");
-    assert!(!flow(&ui).is_dirty());
+    let shake = draft(&ui, "camera_shake");
+    click(&mut ui, "Save changes");
+    assert!(flow(&ui).busy());
+
+    // Neither from the screen...
+    assert!(disabled(&ui, "Camera shake") && box_disabled(&ui, "2"));
+    click(&mut ui, "Camera shake");
+    assert_eq!(draft(&ui, "camera_shake"), shake);
+    // ...nor by any other way in.
+    set_draft(&mut ui, "auto_target_back", Content::Whole(4));
+    assert_eq!(draft(&ui, "auto_target_back"), Some(Content::Whole(2)));
+    flow_mut(&mut ui).discard();
+    assert_eq!(flow(&ui).changes().len(), 1);
+
+    gate.open();
+    not_saving(&mut ui);
+    assert!(flow(&ui).saving.saved_to.is_some() && !flow(&ui).is_dirty());
+    assert_eq!(draft(&ui, "camera_shake"), shake);
+    // Everything can be used again.
+    assert!(!disabled(&ui, "Camera shake") && !box_disabled(&ui, "2"));
+    click(&mut ui, "Camera shake");
+    assert!(flow(&ui).is_dirty());
+}
+
+#[test]
+fn no_ship_is_added_or_removed_while_a_save_runs() {
+    let dir = profile();
+    let (mut ui, gate) = slow_screen(dir.path(), "2");
+    type_into(&mut ui, "750", "800");
+    click(&mut ui, "Save changes");
+    assert!(flow(&ui).busy());
+    let (index, before) = orbit_row(&ui);
+    flow_mut(&mut ui).add_type(index, 24690, "Hyperion");
+    click_nth(&mut ui, "Remove", 0);
+    assert_eq!(orbit_row(&ui).1, before);
+    gate.open();
+    not_saving(&mut ui);
+    assert_eq!(orbit_row(&ui).1.draft, before.draft);
+    click_nth(&mut ui, "Remove", 0);
+    assert_ne!(orbit_row(&ui).1.draft, before.draft);
+}
+
+#[test]
+fn a_save_that_fails_unlocks_the_screen_with_the_changes_kept() {
+    let dir = profile();
+    let (mut ui, gate) = slow_screen(dir.path(), "1");
+    click(&mut ui, "Camera shake");
+    let changes = flow(&ui).changes();
+    click(&mut ui, "Save changes");
+    // The game writes the file meanwhile, so the save is refused.
+    let file = dir.path().join("core_user_1.dat");
     fs::write(&file, encode(&character(), false).unwrap()).unwrap();
     gate.open();
-    wait_until(&mut ui, |app| {
-        app.state.edit().is_none_or(|flow| flow.problem.is_some())
-    });
-    // The user has to see why.
-    assert!(flow(&ui).problem.is_some() && !flow(&ui).is_dirty());
+    not_saving(&mut ui);
+    assert!(flow(&ui).problem.is_some());
+    assert_eq!(flow(&ui).changes(), changes);
+    assert!(!disabled(&ui, "Camera shake"));
+
+    // The same when the save stops without a word.
+    flow_mut(&mut ui).saving.lose_worker();
+    settle(&mut ui);
+    assert!(!flow(&ui).busy() && !disabled(&ui, "Camera shake"));
+    assert_eq!(flow(&ui).changes(), changes);
+    type_into(&mut ui, "2", "4");
+    assert_eq!(flow(&ui).changes().len(), 2);
+}
+
+#[test]
+fn what_is_being_typed_when_save_is_pressed_is_saved_and_typing_goes_on() {
+    let dir = profile();
+    let (mut ui, gate) = slow_screen(dir.path(), "1");
+    type_into(&mut ui, "2", "4");
+    let typing_in = keyboard_on(&ui);
+    assert!(typing_in.is_some());
+    click(&mut ui, "Save changes");
+    assert!(flow(&ui).busy() && keyboard_on(&ui).is_none());
+    gate.open();
+    not_saving(&mut ui);
+    assert_eq!(
+        on_disk(
+            dir.path(),
+            "core_user_1.dat",
+            FileKind::Account,
+            "auto_target_back"
+        ),
+        Reading::Stored(Content::Whole(4))
+    );
+    assert_eq!(keyboard_on(&ui), typing_in);
+    ui.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    ui.step();
+    ui.event(egui::Event::Text("5".to_owned()));
+    settle(&mut ui);
+    assert_eq!(draft(&ui, "auto_target_back"), Some(Content::Whole(5)));
+}
+
+#[test]
+fn a_key_pressed_together_with_save_is_saved_too() {
+    let dir = profile();
+    let (mut ui, gate) = slow_screen(dir.path(), "1");
+    click(&mut ui, "Camera shake");
+    type_into(&mut ui, "2", "");
+    ui.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    ui.step();
+    // Both arrive on one frame.
+    let typed = egui::Event::Text("4".to_owned());
+    ui.input_mut().events.push(typed);
+    press_save(&mut ui);
+    ui.step();
+    assert!(flow(&ui).busy());
+    gate.open();
+    not_saving(&mut ui);
+    assert_eq!(draft(&ui, "auto_target_back"), Some(Content::Whole(4)));
+}
+
+#[test]
+fn half_typed_text_is_still_there_after_a_save() {
+    let dir = profile();
+    let (mut ui, gate) = slow_screen(dir.path(), "2");
+    type_into(&mut ui, "750", "800");
+    let (index, _) = orbit_row(&ui);
+    flow_mut(&mut ui).rows_mut()[index].add_input = "rav".to_owned();
+    flow_mut(&mut ui).rows_mut()[index].confirm_clear = true;
+    // Not a number, so it isn't a value yet.
+    type_into(&mut ui, "20000", "20x");
+    let typing_in = keyboard_on(&ui);
+    press_save(&mut ui);
+    settle(&mut ui);
+    assert!(flow(&ui).busy());
+    assert!(box_disabled(&ui, "20x"));
+    gate.open();
+    not_saving(&mut ui);
+    assert!(flow(&ui).saving.saved_to.is_some());
+    assert_eq!(keyboard_on(&ui), typing_in);
+    assert!(!box_disabled(&ui, "20x"));
+    let row = &flow(&ui).rows()[index];
+    assert_eq!((row.add_input.as_str(), row.confirm_clear), ("rav", true));
+    // Leaving the box puts the value back, as ever.
+    press_esc(&mut ui);
+    assert!(!box_disabled(&ui, "20000"));
+}
+
+#[test]
+fn a_filter_that_is_open_stays_open_after_a_save() {
+    let dir = scanner_profile();
+    let mut ui = edit_screen(dir.path(), EveStatus::NotRunning, "1");
+    click(&mut ui, "Add filter");
+    click(&mut ui, "Hauler");
+    let open = filters_row(&ui).open_filter;
+    assert!(open.is_some());
+    save(&mut ui);
+    assert!(flow(&ui).saving.saved_to.is_some());
+    assert_eq!(filters_row(&ui).open_filter, open);
+    ui.get_by_label("Done choosing");
 }
 
 #[test]
@@ -1713,7 +1886,7 @@ fn eve_starting_or_closing_doesnt_take_the_keyboard_from_a_box() {
     }
     ui.event(egui::Event::Text("v".to_owned()));
     settle(&mut ui);
-    assert_eq!(flow(&ui).rows[index].add_input, "rav");
+    assert_eq!(flow(&ui).rows()[index].add_input, "rav");
 }
 
 #[test]
@@ -1899,7 +2072,7 @@ fn each_file_opens_at_the_top_and_stays_put_while_it_is_edited_and_saved() {
     ui.set_size(egui::vec2(720.0, 360.0));
     settle(&mut ui);
     let first_heading = |ui: &Ui| {
-        let heading = flow(ui).rows[0].setting.heading;
+        let heading = flow(ui).rows()[0].setting.heading;
         ui.get_by_label(heading).rect().top()
     };
     let open = |ui: &mut Ui, id: &str| {

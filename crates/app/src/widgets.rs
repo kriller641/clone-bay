@@ -315,6 +315,10 @@ pub fn typed_number<T>(
     }
     // The box is given exactly `width`, whatever it holds.
     let response = ui.add_sized([width, theme::ROW_HEIGHT - 6.0], edit);
+    if !ui.is_enabled() {
+        // Locked for a moment, by a save: what was being typed waits.
+        return (response, None);
+    }
     let value = if response.changed() {
         parse(&text)
     } else {

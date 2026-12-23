@@ -53,6 +53,9 @@ exclude_re = ["delete ! in show_folder"]
 # - crates/app/src/saving.rs, `SaveError::nothing_to_do`: the answer the edit,
 #   formation and tab screens get by default. Only the restore screen reads
 #   it, and that has its own. (1)
+# - crates/app/src/state.rs, `finish_save_and_leave`: `&&` for `||`. Nothing
+#   can be changed during a save, so a screen has unsaved changes exactly
+#   when the save didn't work. The second half is only a safety net. (1)
 # - crates/core/src/edit.rs, `filter_parts`: the guard on the name. Every
 #   caller has already been through `filters`, which refuses the same thing.
 # - crates/core/src/edit.rs, `resolve`: the match arm refusing a preset or

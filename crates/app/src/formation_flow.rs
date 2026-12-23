@@ -148,6 +148,13 @@ impl FormationFlow {
         self.readable
     }
 
+    /// Whether the formations may be changed now. Not while a save runs: the
+    /// screen shows what the file holds once it is done, so a change made
+    /// meanwhile would be lost.
+    fn editable(&self) -> bool {
+        self.readable && !self.busy()
+    }
+
     pub fn is_dirty(&self) -> bool {
         self.formations != self.saved
     }
@@ -187,7 +194,7 @@ impl FormationFlow {
 
     /// Adds a formation made from a preset and shows it.
     pub fn add_preset(&mut self, preset: Preset) {
-        if !self.readable {
+        if !self.editable() {
             return;
         }
         let name = self.free_name(preset.label());
@@ -196,6 +203,9 @@ impl FormationFlow {
 
     /// Adds a copy of the formation being shown, and shows the copy.
     pub fn duplicate_current(&mut self) {
+        if !self.editable() {
+            return;
+        }
         let Some(original) = self.current.and_then(|id| self.formations.get(id)) else {
             return;
         };
@@ -243,7 +253,7 @@ impl FormationFlow {
     /// until the user saves, and nothing already here is replaced. Text
     /// with anything wrong in it adds nothing.
     pub fn paste(&mut self) {
-        if !self.readable {
+        if !self.editable() {
             return;
         }
         self.share_note = None;
@@ -274,6 +284,9 @@ impl FormationFlow {
 
     /// Removes the formation being shown, and shows the first one left.
     pub fn delete_current(&mut self) {
+        if !self.editable() {
+            return;
+        }
         let Some(id) = self.current else {
             return;
         };
@@ -284,6 +297,9 @@ impl FormationFlow {
     /// Adds a probe at the centre of the formation being shown, if there
     /// is room for one.
     pub fn add_probe(&mut self) {
+        if !self.editable() {
+            return;
+        }
         let Some(formation) = self.current.and_then(|id| self.formations.get_mut(id)) else {
             return;
         };
@@ -334,7 +350,12 @@ impl FormationFlow {
     /// take back, and then Undo or Redo is carried out if it was pressed. In
     /// that order, so that undoing isn't itself recorded as a change.
     /// `typing` and `now` are as for [`record_change`](Self::record_change).
+    /// While a save runs, whatever the frame changed is put back instead.
     pub fn finish_frame(&mut self, before: Formations, typing: bool, step: Option<Step>, now: f64) {
+        if self.busy() {
+            self.formations = before;
+            return;
+        }
         if self.formations != before {
             self.record_change(before, typing, now);
         }
@@ -354,12 +375,21 @@ impl FormationFlow {
         (formation == id && index < count).then_some(index)
     }
 
+    /// Whether there is a change to take back, now or once a save is done.
+    pub fn has_undo(&self) -> bool {
+        !self.undo_stack.is_empty()
+    }
+
+    pub fn has_redo(&self) -> bool {
+        !self.redo_stack.is_empty()
+    }
+
     pub fn can_undo(&self) -> bool {
-        !self.undo_stack.is_empty() && !self.busy()
+        self.has_undo() && !self.busy()
     }
 
     pub fn can_redo(&self) -> bool {
-        !self.redo_stack.is_empty() && !self.busy()
+        self.has_redo() && !self.busy()
     }
 
     /// Takes back the last change.

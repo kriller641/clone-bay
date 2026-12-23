@@ -13,7 +13,7 @@ use eframe::egui::accesskit::{Role, Toggled};
 use egui_kittest::kittest::{NodeT, Queryable};
 
 use crate::app::test_support::{
-    click, harness_with, press_esc, press_mouse_back, press_window_close, settle, shows,
+    click, disabled, harness_with, press_esc, press_mouse_back, press_window_close, settle, shows,
     wait_until, Ui,
 };
 use crate::formation_flow::{FormationFlow, Step};
@@ -1405,6 +1405,179 @@ fn esc_with_a_formation_not_saved_asks_first() {
         fs::read(dir.path().join("core_user_1.dat")).unwrap(),
         before
     );
+}
+
+/// The editor on account 1, where a save waits until the gate opens. The
+/// clipboard holds one formation.
+fn slow_editor(dir: &Path) -> (Ui, EveGate) {
+    let gate = EveGate::default();
+    let held = Services {
+        eve_status: gate.eve_status(),
+        ..services(EveStatus::NotRunning)
+    };
+    let mut ui = harness_with(dir, held);
+    click(&mut ui, "1");
+    click(&mut ui, "Edit probe formations");
+    click(&mut ui, "Copy to clipboard");
+    assert_eq!(flow(&ui).problem, None);
+    (ui, gate)
+}
+
+fn not_saving(ui: &mut Ui) {
+    wait_until(ui, |app| {
+        app.state.formations().is_some_and(|flow| !flow.busy())
+    });
+}
+
+#[test]
+fn nothing_can_be_changed_while_a_save_runs() {
+    use clone_bay_core::formations::Preset;
+    let dir = profile();
+    let (mut ui, gate) = slow_editor(dir.path());
+    // Something to undo, and something to redo.
+    click(&mut ui, "Double size");
+    click(&mut ui, "Add a probe");
+    click(&mut ui, "Duplicate");
+    click(&mut ui, "Undo");
+    assert!(flow(&ui).can_undo() && flow(&ui).can_redo());
+    let edited = flow(&ui).formations.clone();
+    let shown = flow(&ui).current;
+    click(&mut ui, "Save changes");
+    assert!(flow(&ui).busy());
+
+    // Neither from the screen...
+    let buttons = [
+        "Duplicate",
+        "Delete",
+        "Paste from clipboard",
+        "Add a probe",
+        "Half size",
+        "Scale",
+        "Turn",
+        "Flip N/S",
+        "Undo",
+        "Redo",
+    ];
+    for label in buttons {
+        assert!(disabled(&ui, label), "{label}");
+        click(&mut ui, label);
+        assert_eq!(flow(&ui).formations, edited, "{label}");
+    }
+    // ...nor by any other way in.
+    type Way = (&'static str, fn(&mut FormationFlow));
+    let ways: [Way; 9] = [
+        ("preset", |flow| flow.add_preset(Preset::Spread)),
+        ("duplicate", FormationFlow::duplicate_current),
+        ("delete", FormationFlow::delete_current),
+        ("paste", FormationFlow::paste),
+        ("add a probe", FormationFlow::add_probe),
+        ("undo", FormationFlow::undo),
+        ("redo", FormationFlow::redo),
+        ("discard", FormationFlow::discard),
+        ("drawing", |flow| {
+            let before = flow.formations.clone();
+            flow.formations.get_mut(13).unwrap().name = "typed".to_owned();
+            flow.finish_frame(before, true, Some(Step::Undo), 0.0);
+        }),
+    ];
+    for (what, change) in ways {
+        change(flow_mut(&mut ui));
+        assert_eq!(flow(&ui).formations, edited, "{what}");
+        assert_eq!(flow(&ui).current, shown, "{what}");
+    }
+
+    // Looking at another formation and copying it change nothing.
+    click(&mut ui, "skatter  (2 probes)");
+    assert_eq!(flow(&ui).current, Some(2));
+    assert!(!disabled(&ui, "Copy to clipboard") && !disabled(&ui, "Top"));
+
+    gate.open();
+    not_saving(&mut ui);
+    assert!(flow(&ui).saving.saved_to.is_some() && !flow(&ui).is_dirty());
+    assert_eq!(flow(&ui).formations, edited);
+    assert_eq!(flow(&ui).current, Some(2));
+    // Everything can be used again, and what was undone can be redone.
+    for label in buttons {
+        assert!(!disabled(&ui, label), "{label}");
+    }
+    click(&mut ui, "Redo");
+    assert_eq!(flow(&ui).formations.list().len(), 3);
+}
+
+#[test]
+fn a_save_that_fails_unlocks_the_editor_with_the_changes_kept() {
+    let dir = profile();
+    let (mut ui, gate) = slow_editor(dir.path());
+    click(&mut ui, "Duplicate");
+    let edited = flow(&ui).formations.clone();
+    click(&mut ui, "Save changes");
+    // The game writes the file meanwhile, so the save is refused.
+    let other = account(Some(Value::Dict(vec![])));
+    let file = dir.path().join("core_user_1.dat");
+    fs::write(file, encode(&other, false).unwrap()).unwrap();
+    gate.open();
+    not_saving(&mut ui);
+    assert!(flow(&ui).problem.is_some());
+    assert_eq!(flow(&ui).formations, edited);
+    assert!(!disabled(&ui, "Duplicate"));
+
+    // The same when the save stops without a word.
+    flow_mut(&mut ui).saving.lose_worker();
+    settle(&mut ui);
+    assert!(!flow(&ui).busy() && !disabled(&ui, "Duplicate"));
+    assert_eq!(flow(&ui).formations, edited);
+    click(&mut ui, "Duplicate");
+    assert_ne!(flow(&ui).formations, edited);
+}
+
+#[test]
+fn a_name_being_typed_when_save_is_pressed_is_saved_and_typing_goes_on() {
+    let dir = profile();
+    let (mut ui, gate) = slow_editor(dir.path());
+    let name = |ui: &Ui| flow(ui).formations.get(13).unwrap().name.clone();
+    let keyboard_on = |ui: &Ui| ui.ctx.memory(|memory| memory.focused());
+    let name_box = |ui: &Ui| {
+        ui.get_all_by_value("long")
+            .find(|node| node.accesskit_node().role() == Role::TextInput)
+            .unwrap()
+            .rect()
+            .right_center()
+            - egui::vec2(5.0, 0.0)
+    };
+    let at = name_box(&ui);
+    ui.hover_at(at);
+    ui.drag_at(at);
+    ui.step();
+    ui.drop_at(at);
+    settle(&mut ui);
+    let typing_in = keyboard_on(&ui);
+    assert!(typing_in.is_some());
+    ui.event(egui::Event::Text("er".to_owned()));
+    settle(&mut ui);
+    assert_eq!(name(&ui), "longer");
+    // With the pointer...
+    click(&mut ui, "Save changes");
+    assert!(flow(&ui).busy() && keyboard_on(&ui).is_none());
+    ui.event(egui::Event::Text("lost".to_owned()));
+    settle(&mut ui);
+    gate.open();
+    not_saving(&mut ui);
+    assert_eq!(name(&ui), "longer");
+    assert!(!flow(&ui).is_dirty());
+    assert_eq!(keyboard_on(&ui), typing_in);
+    ui.event(egui::Event::Text("?".to_owned()));
+    settle(&mut ui);
+    assert_eq!(name(&ui), "longer?");
+
+    // ...and without it, with a key pressed on the same frame.
+    let typed = egui::Event::Text("!".to_owned());
+    ui.input_mut().events.push(typed);
+    ui.get_by_label("Save changes").click_accesskit();
+    ui.step();
+    not_saving(&mut ui);
+    assert_eq!(name(&ui), "longer?!");
+    assert!(!flow(&ui).is_dirty() && flow(&ui).saving.saved_to.is_some());
+    assert_eq!(keyboard_on(&ui), typing_in);
 }
 
 #[test]
