@@ -19,7 +19,8 @@ use clone_bay_core::discovery::FileKind;
 use clone_bay_core::groups::{chat_channels, same_settings, Scope, Selection};
 use clone_bay_core::platform::EveStatus;
 use clone_bay_core::protect::{protected_parts, strip_protected, PROTECTED};
-use clone_bay_core::safe_write::BackupSession;
+use clone_bay_core::restore::{list_backups, restore};
+use clone_bay_core::safe_write::{BackupSession, Fingerprint};
 use clone_bay_marshal::{decode, encode, Long, Value};
 
 fn b(text: &str) -> Value {
@@ -300,7 +301,13 @@ fn a_copy_writes_the_source_settings_and_each_target_keeps_its_own_layout() {
     let paths: Vec<&PathBuf> = report.outcomes.iter().map(|(path, _)| path).collect();
     assert_eq!(paths, targets.iter().collect::<Vec<_>>());
 
-    // Backups: exactly the written targets, byte for byte as they were.
+    // Backups: exactly the source and the written targets, byte for byte as
+    // they were.
+    assert_eq!(report.source_backup, folder.path("clone-bay-backups/T"));
+    assert_eq!(
+        after["clone-bay-backups/T/core_user_111.dat"],
+        before["core_user_111.dat"]
+    );
     let backups: Vec<&String> = after
         .keys()
         .filter(|name| name.contains("backup"))
@@ -308,6 +315,7 @@ fn a_copy_writes_the_source_settings_and_each_target_keeps_its_own_layout() {
     assert_eq!(
         backups,
         [
+            "clone-bay-backups/T/core_user_111.dat",
             "clone-bay-backups/T/core_user_222.dat",
             "clone-bay-backups/T/core_user_333.dat",
             "clone-bay-backups/T/core_user_666.dat",
@@ -340,7 +348,7 @@ fn a_copy_writes_the_source_settings_and_each_target_keeps_its_own_layout() {
     ] {
         assert_eq!(after[name], before[name], "{name}");
     }
-    assert_eq!(after.len(), before.len() + 3);
+    assert_eq!(after.len(), before.len() + 4);
 
     // Each written file: the source's settings, its own layout.
     let source_settings = strip_protected(&account(1, Some(&[10, 11])), PROTECTED).unwrap();
@@ -599,38 +607,176 @@ fn a_target_that_changes_after_the_plan_stops_everything_before_any_write() {
         .to_string()
         .ends_with("Nothing was changed"));
 
-    // No settings file changed. Only the backup folder is new.
-    let after = folder.snapshot();
-    for (name, contents) in &before {
-        assert_eq!(&after[name], contents, "{name}");
-    }
-    assert!(after
-        .keys()
-        .all(|name| before.contains_key(name) || name.contains("backup")));
+    // Nothing changed, and no backup was made of the others.
+    assert_eq!(folder.snapshot(), before);
     set_read_only(&targets[3], false);
 }
 
 #[test]
-fn a_source_that_changes_after_the_plan_does_not_change_what_is_written() {
+fn a_source_that_changes_or_goes_after_the_plan_stops_the_copy() {
+    // What was reviewed can no longer be backed up, and backing up something
+    // else instead would be a false record of what was copied.
     let folder = Folder::new();
     let source = folder.put("core_user_1.dat", &account(1, Some(&[10])));
     let target = folder.put("core_user_2.dat", &account(2, Some(&[20])));
     let plan = plan_copy(&source, &[target], &quiet).unwrap();
-    folder.put("core_user_1.dat", &account(99, Some(&[990])));
+    let run = BackupSession::new("T");
+    let refused = || {
+        let before = folder.snapshot();
+        let error = execute_copy(&plan, EveStatus::NotRunning, false, &run, &quiet).unwrap_err();
+        assert!(matches!(error, ExecuteError::Backup(_)), "{error:?}");
+        assert_eq!(folder.snapshot(), before);
+        error.to_string()
+    };
 
-    execute_copy(
-        &plan,
-        EveStatus::NotRunning,
-        false,
-        &BackupSession::new("T"),
-        &quiet,
-    )
-    .unwrap();
-    let now = folder.value("core_user_2.dat");
-    assert_eq!(
-        strip_protected(&now, PROTECTED).unwrap(),
-        strip_protected(&account(1, None), PROTECTED).unwrap()
+    folder.put("core_user_1.dat", &account(99, Some(&[990])));
+    let changed = refused();
+    assert!(
+        changed.contains("core_user_1.dat changed after it was checked"),
+        "{changed}"
     );
+    fs::remove_file(&source).unwrap();
+    let gone = refused();
+    assert!(gone.contains("couldn't back up core_user_1.dat"), "{gone}");
+}
+
+#[test]
+fn copying_from_a_file_again_after_the_game_changed_it_keeps_both_versions() {
+    let folder = Folder::new();
+    let main = folder.put("core_user_1.dat", &account(1, Some(&[10])));
+    let alt = folder.put("core_user_2.dat", &account(2, Some(&[20])));
+    let run = BackupSession::new("T");
+    let copy = || {
+        let plan = plan_copy(&main, std::slice::from_ref(&alt), &quiet).unwrap();
+        execute_copy(&plan, EveStatus::NotRunning, false, &run, &quiet).unwrap()
+    };
+    let first_version = fs::read(&main).unwrap();
+    let first = copy();
+    assert_eq!(first.source_backup, folder.path("clone-bay-backups/T"));
+    folder.put("core_user_1.dat", &account(11, Some(&[10])));
+    let second_version = fs::read(&main).unwrap();
+    let second = copy();
+    assert_eq!(second.source_backup, folder.path("clone-bay-backups/T-2"));
+
+    // Both can be put back, one after the other.
+    let backups = list_backups(&main);
+    assert_eq!(backups.len(), 2);
+    let mut held = second_version.clone();
+    for (report, version) in [(&first, &first_version), (&second, &second_version)] {
+        let path = report.source_backup.join("core_user_1.dat");
+        let backup = backups.iter().find(|backup| backup.path == path).unwrap();
+        let now = Fingerprint::of(&held);
+        restore(&main, now, backup, EveStatus::NotRunning, false, &run).unwrap();
+        held = fs::read(&main).unwrap();
+        assert_eq!(&held, version);
+    }
+}
+
+#[test]
+fn a_source_that_has_not_changed_is_backed_up_once_even_by_a_later_run() {
+    let folder = Folder::new();
+    let main = folder.put("core_user_1.dat", &account(1, Some(&[10])));
+    let contents = fs::read(&main).unwrap();
+    // One backup is just as large but not the same.
+    let mut other = contents.clone();
+    *other.last_mut().unwrap() ^= 1;
+    fs::create_dir_all(folder.path("clone-bay-backups/20261201-100000")).unwrap();
+    folder.put_bytes("clone-bay-backups/20261201-100000/core_user_1.dat", &other);
+
+    for (n, run) in ["A", "B"].into_iter().enumerate() {
+        let alt = folder.put(&format!("core_user_{}.dat", n + 2), &account(2, None));
+        let plan = plan_copy(&main, &[alt], &quiet).unwrap();
+        let session = BackupSession::new(run);
+        let report = execute_copy(&plan, EveStatus::NotRunning, false, &session, &quiet).unwrap();
+        assert_eq!(report.source_backup, folder.path("clone-bay-backups/A"));
+        assert_eq!(
+            report.backup_dir,
+            folder.path(&format!("clone-bay-backups/{run}"))
+        );
+    }
+    assert_eq!(list_backups(&main).len(), 2);
+
+    // A backup that was altered since doesn't count, and isn't replaced.
+    folder.put_bytes("clone-bay-backups/A/core_user_1.dat", &other);
+    let alt = folder.put("core_user_4.dat", &account(2, None));
+    let plan = plan_copy(&main, &[alt], &quiet).unwrap();
+    let session = BackupSession::new("C");
+    let report = execute_copy(&plan, EveStatus::NotRunning, false, &session, &quiet).unwrap();
+    assert_eq!(report.source_backup, folder.path("clone-bay-backups/C"));
+    let files = folder.snapshot();
+    assert_eq!(files["clone-bay-backups/C/core_user_1.dat"], contents);
+    assert_eq!(files["clone-bay-backups/A/core_user_1.dat"], other);
+}
+
+#[test]
+fn a_source_backup_made_by_an_older_build_counts_too() {
+    for old in [
+        "eve-settings-backups/20261001-100000",
+        "eve-settings-backup-20260901-100000",
+    ] {
+        let folder = Folder::new();
+        let main = folder.put("core_user_1.dat", &account(1, None));
+        let alt = folder.put("core_user_2.dat", &account(2, None));
+        fs::create_dir_all(folder.path(old)).unwrap();
+        fs::copy(&main, folder.path(old).join("core_user_1.dat")).unwrap();
+        let plan = plan_copy(&main, &[alt], &quiet).unwrap();
+        let run = BackupSession::new("T");
+        let report = execute_copy(&plan, EveStatus::NotRunning, false, &run, &quiet).unwrap();
+        assert_eq!(report.source_backup, folder.path(old));
+        assert_eq!(list_backups(&main).len(), 1);
+    }
+}
+
+#[test]
+fn a_source_that_cannot_be_backed_up_stops_the_copy() {
+    // The source is in another profile, whose backup folder can't be made.
+    let theirs = Folder::new();
+    let main = theirs.put("core_user_1.dat", &account(1, None));
+    theirs.put_bytes("clone-bay-backups", b"in the way");
+    let folder = Folder::new();
+    let alt = folder.put("core_user_2.dat", &account(2, None));
+    let before = folder.snapshot();
+    let plan = plan_copy(&main, &[alt], &quiet).unwrap();
+    let run = BackupSession::new("T");
+    let error = execute_copy(&plan, EveStatus::NotRunning, false, &run, &quiet).unwrap_err();
+    assert!(matches!(error, ExecuteError::Backup(_)), "{error:?}");
+    assert_eq!(folder.snapshot(), before);
+}
+
+#[test]
+fn a_source_in_another_profile_is_backed_up_in_that_profile() {
+    let theirs = Folder::new();
+    let main = theirs.put("core_user_1.dat", &account(1, None));
+    let folder = Folder::new();
+    let alt = folder.put("core_user_2.dat", &account(2, None));
+    let plan = plan_copy(&main, &[alt], &quiet).unwrap();
+    let run = BackupSession::new("T");
+    let report = execute_copy(&plan, EveStatus::NotRunning, false, &run, &quiet).unwrap();
+    assert_eq!(report.source_backup, theirs.path("clone-bay-backups/T"));
+    assert_eq!(report.backup_dir, folder.path("clone-bay-backups/T"));
+    let kept = |folder: &Folder| {
+        let files = folder.snapshot().into_keys();
+        files
+            .filter(|name| name.contains("backup"))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(kept(&theirs), ["clone-bay-backups/T/core_user_1.dat"]);
+    assert_eq!(kept(&folder), ["clone-bay-backups/T/core_user_2.dat"]);
+}
+
+#[test]
+fn a_copy_with_nothing_to_write_backs_nothing_up() {
+    let folder = Folder::new();
+    let main = folder.put("core_user_1.dat", &account(1, None));
+    let damaged = folder.put_bytes("core_user_2.dat", b"damaged");
+    let before = folder.snapshot();
+    let plan = plan_copy(&main, &[damaged], &quiet).unwrap();
+    let run = BackupSession::new("T");
+    assert_eq!(
+        execute_copy(&plan, EveStatus::NotRunning, false, &run, &quiet),
+        Err(ExecuteError::NothingToWrite)
+    );
+    assert_eq!(folder.snapshot(), before);
 }
 
 #[test]
@@ -689,19 +835,23 @@ fn copying_again_with_a_fresh_plan_gives_the_same_result() {
 }
 
 #[test]
-fn copies_made_in_one_run_keep_one_backup_of_each_original() {
+fn every_copy_in_one_run_backs_up_what_it_replaces() {
     let folder = Folder::new();
     let first = folder.put("core_user_1.dat", &account(1, Some(&[10])));
     let other = folder.put("core_user_3.dat", &account(3, Some(&[30])));
     let target = folder.put("core_user_2.dat", &account(2, Some(&[20])));
-    let before = folder.snapshot();
     let run = BackupSession::new("T");
 
-    for source in [&first, &other] {
+    let mut held = Vec::new();
+    for (source, stamp) in [(&first, "T"), (&other, "T-2")] {
+        held.push(fs::read(&target).unwrap());
         let plan = plan_copy(source, std::slice::from_ref(&target), &quiet).unwrap();
         let report = execute_copy(&plan, EveStatus::NotRunning, false, &run, &quiet).unwrap();
         assert_eq!(report.written(), 1);
-        assert_eq!(report.backup_dir, folder.path("clone-bay-backups/T"));
+        assert_eq!(
+            report.backup_dir,
+            folder.path(&format!("clone-bay-backups/{stamp}"))
+        );
     }
 
     let after = folder.snapshot();
@@ -709,11 +859,18 @@ fn copies_made_in_one_run_keep_one_backup_of_each_original() {
         .keys()
         .filter(|name| name.contains("backup"))
         .collect();
-    assert_eq!(backups, ["clone-bay-backups/T/core_user_2.dat"]);
     assert_eq!(
-        after["clone-bay-backups/T/core_user_2.dat"],
-        before["core_user_2.dat"]
+        backups,
+        [
+            "clone-bay-backups/T-2/core_user_2.dat",
+            "clone-bay-backups/T-2/core_user_3.dat",
+            "clone-bay-backups/T/core_user_1.dat",
+            "clone-bay-backups/T/core_user_2.dat",
+        ]
     );
+    assert_eq!(after["clone-bay-backups/T/core_user_2.dat"], held[0]);
+    assert_eq!(after["clone-bay-backups/T-2/core_user_2.dat"], held[1]);
+    assert_ne!(held[0], held[1]);
     // The second copy did happen.
     assert_eq!(
         strip_protected(&folder.value("core_user_2.dat"), PROTECTED).unwrap(),
@@ -754,8 +911,26 @@ fn a_target_the_game_changed_between_copies_is_backed_up_again() {
     // One copy, one new folder.
     assert_eq!(report.backup_dir, folder.path("clone-bay-backups/T-2"));
 
-    // Copied onto again with another file: the two backups are in two
-    // folders, so the report names the one above.
+    // Put back as the game saved it, then copied onto again with another
+    // file: the backup that already holds it is used again, so the two are in
+    // two folders and the report names the one above.
+    let backup = list_backups(&folder.path("core_user_2.dat"))
+        .into_iter()
+        .find(|backup| {
+            backup
+                .path
+                .starts_with(folder.path("clone-bay-backups/T-2"))
+        })
+        .unwrap();
+    restore(
+        &folder.path("core_user_2.dat"),
+        Fingerprint::of(&after["core_user_2.dat"]),
+        &backup,
+        EveStatus::NotRunning,
+        false,
+        &run,
+    )
+    .unwrap();
     let fourth = folder.put("core_user_4.dat", &account(4, Some(&[40])));
     let targets = [folder.path("core_user_2.dat"), fourth];
     let other = folder.put("core_user_5.dat", &account(5, None));
@@ -763,6 +938,7 @@ fn a_target_the_game_changed_between_copies_is_backed_up_again() {
     let report = execute_copy(&plan, EveStatus::NotRunning, false, &run, &quiet).unwrap();
     assert_eq!(report.written(), 2);
     assert_eq!(report.backup_dir, folder.path("clone-bay-backups"));
+    assert_eq!(list_backups(&folder.path("core_user_2.dat")).len(), 3);
 }
 
 #[test]

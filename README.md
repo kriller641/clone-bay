@@ -27,8 +27,11 @@ first time you run it. Choose "More info", then "Run anyway".
 - Close EVE first: the app won't change anything while EVE is running, and
   shows a notice for as long as it is.
 - Every file is backed up before it is changed, to `clone-bay-backups` in
-  the settings folder. Several changes to a file while the app is open share
-  one backup, of the file as it was before the first of them.
+  the settings folder. Several saves of a file while the app is open share
+  one backup, of the file as it was before Clone Bay first changed it.
+- A copy backs up every file it writes to as it was just before, and the file
+  it copies from too, unless a backup already holds the same. So copying from
+  your main keeps a history of what you changed on it in game.
 - To undo, close EVE and choose "Restore from a backup". A restore first
   backs up exactly what it replaces, so it can be undone too.
 - Anything the app can't read with certainty is left alone.

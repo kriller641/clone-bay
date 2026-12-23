@@ -360,8 +360,11 @@ pub enum Outcome {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CopyReport {
-    /// The folder holding the originals of every written target.
+    /// The folder holding every written target as it was just before.
     pub backup_dir: PathBuf,
+    /// The folder holding the source as it was copied from. An older one
+    /// than `backup_dir` when the source hasn't changed since.
+    pub source_backup: PathBuf,
     /// One entry per planned target, in plan order.
     pub outcomes: Vec<(PathBuf, Outcome)>,
 }
@@ -386,9 +389,11 @@ impl CopyReport {
 /// Carries out a reviewed plan.
 ///
 /// Refuses if EVE is running. If that couldn't be checked, it only proceeds
-/// when `user_confirmed_eve_closed` is set. `backups` makes sure every
-/// target has a verified backup before the first write. `progress` is called
-/// with the number of files written or attempted so far.
+/// when `user_confirmed_eve_closed` is set. `backups` makes sure the source
+/// and every target have a verified backup, exactly as they are now, before
+/// the first write; if any of them changed since the plan, nothing is
+/// written. `progress` is called with the number of files written or
+/// attempted so far.
 pub fn execute_copy(
     plan: &CopyPlan,
     eve: EveStatus,
@@ -401,20 +406,18 @@ pub fn execute_copy(
         EveStatus::Unknown if !user_confirmed_eve_closed => return Err(ExecuteError::EveUnknown),
         EveStatus::Unknown | EveStatus::NotRunning => {}
     }
-    let todo: Vec<(&TargetPlan, Fingerprint)> = plan
+    let todo: Vec<(&Path, Fingerprint)> = plan
         .targets
         .iter()
-        .filter_map(|target| Some((target, target.fingerprint?)))
+        .filter_map(|target| Some((target.path.as_path(), target.fingerprint?)))
         .collect();
     if todo.is_empty() {
         return Err(ExecuteError::NothingToWrite);
     }
 
-    let folders = backups
-        .back_up_together(
-            todo.iter()
-                .map(|(target, fingerprint)| (target.path.as_path(), *fingerprint)),
-        )
+    let source = (plan.source.as_path(), Fingerprint::of(&plan.source_bytes));
+    let kept = backups
+        .back_up_for_copy(source, &todo)
         .map_err(ExecuteError::Backup)?;
 
     let mut attempted = 0;
@@ -436,7 +439,8 @@ pub fn execute_copy(
         })
         .collect();
     Ok(CopyReport {
-        backup_dir: holding_all(&folders),
+        backup_dir: holding_all(&kept.targets),
+        source_backup: kept.source,
         outcomes,
     })
 }

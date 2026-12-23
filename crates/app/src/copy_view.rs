@@ -14,7 +14,6 @@ use crate::copy_flow::{
 use crate::list_keys::{self, List};
 use crate::list_model::screen_title;
 use crate::list_model::{counted, format_age, format_size, kind_label, no_name_text, SortColumn};
-use crate::saving::{backed_up_text, BACKED_UP_DETAIL};
 use crate::theme::{self, ROW_HEIGHT};
 use crate::widgets::Request;
 use crate::widgets::{
@@ -580,8 +579,8 @@ fn reviewing(ui: &mut egui::Ui, flow: &mut CopyFlow) -> Request {
             note(ui, theme::NOTE, |ui| {
                 ui.strong("Nothing has been changed yet.");
                 ui.label(
-                    "Each file is backed up before Clone Bay first changes it, in \
-                     clone-bay-backups in the profile folder.",
+                    "The files to be overwritten, and the one copied from, are backed up as they \
+                     are now before anything is written, in clone-bay-backups in the profile folder.",
                 );
             });
             ui.add_space(6.0);
@@ -603,6 +602,26 @@ pub fn result_rows(report: &CopyReport, every_file: bool) -> Vec<usize> {
     (0..report.outcomes.len())
         .filter(|&index| every_file || report.outcomes[index].1 != Outcome::Written)
         .collect()
+}
+
+/// Where the `files` copied onto were backed up, and the file copied from:
+/// that one has an older backup when it hasn't changed since.
+fn backed_up_text(report: &CopyReport, files: usize) -> String {
+    let as_before = if files == 1 {
+        "as it was"
+    } else {
+        "as they were"
+    };
+    let source = if report.source_backup.starts_with(&report.backup_dir) {
+        "there too".to_owned()
+    } else {
+        format!("in {}", report.source_backup.display())
+    };
+    format!(
+        "Backed up in {}, {as_before} just before this copy. The file copied from is backed up \
+         {source}.",
+        report.backup_dir.display()
+    )
 }
 
 fn done(
@@ -627,8 +646,7 @@ fn done(
         .iter()
         .filter(|(_, outcome)| !matches!(outcome, Outcome::Skipped(_)))
         .count();
-    ui.label(backed_up_text(&report.backup_dir, backed_up))
-        .on_hover_text(BACKED_UP_DETAIL);
+    ui.label(backed_up_text(report, backed_up));
     let open = backup_folder_button(ui);
     ui.weak("To undo a file: select it in the file list and choose \"Restore from a backup\".");
     ui.add_space(6.0);
@@ -669,6 +687,7 @@ mod tests {
     fn report(outcomes: &[Outcome]) -> CopyReport {
         CopyReport {
             backup_dir: PathBuf::from("backups"),
+            source_backup: PathBuf::from("backups"),
             outcomes: outcomes
                 .iter()
                 .enumerate()
@@ -773,6 +792,17 @@ mod tests {
     }
 
     #[test]
+    fn the_result_says_where_an_older_backup_of_the_source_is() {
+        let mut report = report(&[Outcome::Written]);
+        report.source_backup = PathBuf::from("older");
+        assert_eq!(
+            backed_up_text(&report, 1),
+            "Backed up in backups, as it was just before this copy. The file copied from is \
+             backed up in older."
+        );
+    }
+
+    #[test]
     fn the_result_screen_lists_every_file_with_what_happened() {
         let report = report(&[
             Outcome::Written,
@@ -792,7 +822,8 @@ mod tests {
         });
         harness.get_by_label("Copied to 1 file. 1 file skipped. 1 file could not be copied.");
         harness.get_by_label(
-            "Backed up in backups, as they were before Clone Bay first changed them.",
+            "Backed up in backups, as they were just before this copy. The file copied from is \
+             backed up there too.",
         );
         harness.get_by_label("core_user_0.dat");
         harness.get_by_label("Copied");

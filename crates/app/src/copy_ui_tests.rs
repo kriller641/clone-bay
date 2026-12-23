@@ -191,8 +191,8 @@ fn the_whole_copy_flow_from_picking_to_result() {
     ui.get_by_label("2 files will be overwritten.");
     ui.get_by_label("Nothing has been changed yet.");
     ui.get_by_label(
-        "Each file is backed up before Clone Bay first changes it, in clone-bay-backups in the \
-         profile folder.",
+        "The files to be overwritten, and the one copied from, are backed up as they are now \
+         before anything is written, in clone-bay-backups in the profile folder.",
     );
     // Every file that will be overwritten is named, without asking.
     ui.get_by_label("core_user_2.dat");
@@ -213,7 +213,8 @@ fn the_whole_copy_flow_from_picking_to_result() {
     ui.get_by_label("core_user_2.dat");
     ui.get_by_label(
         format!(
-            "Backed up in {}, as they were before Clone Bay first changed them.",
+            "Backed up in {}, as they were just before this copy. The file copied from is backed \
+             up there too.",
             dir.path().join("clone-bay-backups").join("T").display()
         )
         .as_str(),
@@ -235,6 +236,13 @@ fn the_whole_copy_flow_from_picking_to_result() {
             "core_user_4.dat"
         ),
         (4, 3)
+    );
+    assert_eq!(
+        contents(
+            &dir.path().join("clone-bay-backups").join("T"),
+            "core_user_1.dat"
+        ),
+        (1, 1)
     );
     assert_eq!(
         fs::read(dir.path().join("core_user_3.dat")).unwrap(),

@@ -59,8 +59,8 @@ pub fn draw(ui: &mut egui::Ui, flow: &mut RestoreFlow) -> Request {
             section(ui, Some("Backups, newest first"), |ui| {
                 if flow.backups.is_empty() {
                     ui.label(
-                        "There are no backups of this file. One is made the first time the app \
-                         changes it.",
+                        "There are no backups of this file. One is made the first time Clone Bay \
+                         changes it or copies from it.",
                     );
                 }
                 for (index, backup) in flow.backups.iter().enumerate() {

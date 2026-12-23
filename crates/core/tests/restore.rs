@@ -497,3 +497,60 @@ fn a_copy_an_edit_and_a_restore_in_one_run_can_all_be_undone() {
     assert_eq!(fs::read(&original.path).unwrap(), settings(0));
     assert_eq!(fs::read(&edited).unwrap(), settings(5));
 }
+
+#[test]
+fn a_file_copied_from_edited_and_restored_in_one_run_can_go_back_to_each_version() {
+    let (dir, main) = profile(&settings(0));
+    let alt = dir.path().join("core_user_9.dat");
+    fs::write(&alt, settings(9)).unwrap();
+    let session = BackupSession::new("S");
+    let of = |marker: i64| Fingerprint::of(&settings(marker));
+    let copy = || {
+        let plan = plan_copy(&main, std::slice::from_ref(&alt), &|_| {}).unwrap();
+        execute_copy(&plan, EveStatus::NotRunning, false, &session, &|_| {}).unwrap()
+    };
+    let edit = |from: i64, to: i64| {
+        session.back_up(&main, of(from)).unwrap();
+        session
+            .replace_file(&main, &settings(to), of(from))
+            .unwrap();
+    };
+
+    // Copied from, but still not writable until it has its own backup.
+    copy();
+    assert_eq!(
+        session.replace_file(&main, &settings(1), of(0)),
+        Err(WriteError::NotBackedUp)
+    );
+    edit(0, 1);
+    // The game changes it, and it is copied from and edited again.
+    fs::write(&main, settings(2)).unwrap();
+    let report = copy();
+    assert_eq!(
+        fs::read(report.source_backup.join(NAME)).unwrap(),
+        settings(2)
+    );
+    edit(2, 3);
+    // The game changes it once more, and then the first version is restored.
+    fs::write(&main, settings(4)).unwrap();
+    let backups = list_backups(&main);
+    let first = backups
+        .iter()
+        .find(|backup| holds_the_same(backup, of(0)))
+        .unwrap();
+    let closed = EveStatus::NotRunning;
+    restore(&main, of(4), first, closed, false, &session).unwrap();
+    assert_eq!(fs::read(&main).unwrap(), settings(0));
+
+    // Everything the file held when it was copied from, or replaced for the
+    // first time since the game saved it, can still be put back.
+    let backups = list_backups(&main);
+    for marker in [0, 2, 4] {
+        assert!(
+            backups
+                .iter()
+                .any(|backup| holds_the_same(backup, of(marker))),
+            "{marker}"
+        );
+    }
+}

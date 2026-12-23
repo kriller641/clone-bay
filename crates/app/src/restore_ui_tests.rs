@@ -391,7 +391,8 @@ fn a_file_with_no_backups_says_so() {
     let dir = profile();
     let ui = restore_screen(dir.path(), EveStatus::NotRunning, "3");
     ui.get_by_label(
-        "There are no backups of this file. One is made the first time the app changes it.",
+        "There are no backups of this file. One is made the first time Clone Bay changes it or \
+         copies from it.",
     );
     assert!(!flow(&ui).can_restore());
 }

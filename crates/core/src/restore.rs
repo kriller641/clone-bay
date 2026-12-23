@@ -117,6 +117,18 @@ pub fn holds_the_same(backup: &Backup, now: Fingerprint) -> bool {
     read_settings_bytes(&backup.path).is_ok_and(|bytes| Fingerprint::of(&bytes) == now)
 }
 
+/// The folder of a backup of `file` that holds exactly `contents`, which are
+/// `size` bytes, if there is one: the newest, from any run of the app. The
+/// backup is read to make sure, but only when its size is right, so looking
+/// through hundreds stays quick.
+pub(crate) fn folder_of_same(file: &Path, contents: Fingerprint, size: u64) -> Option<PathBuf> {
+    list_backups(file)
+        .into_iter()
+        .filter(|backup| backup.size == size)
+        .find(|backup| holds_the_same(backup, contents))
+        .and_then(|backup| backup.path.parent().map(Path::to_path_buf))
+}
+
 /// Whether `folder` is, or is inside, a folder of backups in any layout
 /// this app has used. Its files are backups, never settings to change.
 pub fn is_backup_folder(folder: &Path) -> bool {

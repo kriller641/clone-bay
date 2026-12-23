@@ -115,9 +115,9 @@ fn the_backup_folder_is_counted_and_opens() {
     let mut ui = about_page(root.path(), services);
     ui.get_by_label("1 backup folder, the newest from 6 Nov 2026, 14:02");
     ui.get_by_label(
-        "Each backup is a file as it was before Clone Bay changed or restored it. Clone Bay never \
-         deletes them. To undo a change, select the file in the list and choose \"Restore from a \
-         backup\".",
+        "Each backup is a file as it was before Clone Bay changed or restored it, or when it was \
+         copied from. Clone Bay never deletes them. To undo a change, select the file in the list \
+         and choose \"Restore from a backup\".",
     );
     click(&mut ui, "Open the backup folder");
     assert_eq!(*opened.lock().unwrap(), [folder]);

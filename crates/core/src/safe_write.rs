@@ -17,6 +17,7 @@ use thiserror::Error;
 
 use crate::discovery::file_name;
 use crate::inspect::{read_settings_bytes, InspectError};
+use crate::restore::folder_of_same;
 
 /// The folder inside a profile folder that holds every backup.
 pub(crate) const BACKUPS_FOLDER: &str = "clone-bay-backups";
@@ -69,10 +70,11 @@ pub fn backup_stamp_now() -> String {
 /// A file is backed up the first time it is written. Later writes keep that
 /// backup for as long as the file still holds what was last written through
 /// this session; a file that something else has changed since is backed up
-/// again. A restore promises more: it calls
-/// [`back_up_what_it_holds_now`](BackupSession::back_up_what_it_holds_now),
-/// which keeps the contents being replaced even when the first backup
-/// stands. No backup is ever overwritten or deleted.
+/// again. That is what a save does. A restore and a copy promise more: they
+/// call [`back_up_what_it_holds_now`](BackupSession::back_up_what_it_holds_now)
+/// and [`back_up_for_copy`](BackupSession::back_up_for_copy), which keep the
+/// contents being replaced even when the first backup stands. No backup is
+/// ever overwritten or deleted.
 ///
 /// The backups made for one change (all the files of one copy, say) share a
 /// new folder, named with the time it is made, so the time a player sees
@@ -96,8 +98,9 @@ struct Kept {
     original: Fingerprint,
     /// What the file held when it was backed up, or was last given here.
     current: Fingerprint,
-    /// Further backups, made before restores, of what the file held between
-    /// this session's writes: the folder of each and what it holds.
+    /// Further backups, made before restores and copies, of what the file
+    /// held between this session's writes: the folder of each and what it
+    /// holds.
     later: Vec<(PathBuf, Fingerprint)>,
 }
 
@@ -110,6 +113,15 @@ impl Kept {
             .find(|(folder, held)| *held == contents && holds(&folder.join(name), contents))
             .map(|(folder, _)| folder.as_path())
     }
+}
+
+/// The folders holding the backups a copy relies on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CopyBackups {
+    /// The folder with the copy's source, exactly as it was copied from.
+    pub source: PathBuf,
+    /// The folder with each target as it was just before, in the order given.
+    pub targets: Vec<PathBuf>,
 }
 
 impl BackupSession {
@@ -147,31 +159,6 @@ impl BackupSession {
     /// what was saved, that backup stands. Otherwise the file is copied and
     /// the copy proved to be exactly those contents.
     pub fn back_up(&self, file: &Path, expected: Fingerprint) -> Result<PathBuf, WriteError> {
-        self.back_up_in(&mut HashMap::new(), file, expected)
-    }
-
-    /// [`back_up`](Self::back_up) for several files about to be changed
-    /// together: the backups made now share one new folder. Returns the
-    /// folder holding each file's backup, in the same order, or the first
-    /// problem.
-    pub fn back_up_together<'a>(
-        &self,
-        files: impl IntoIterator<Item = (&'a Path, Fingerprint)>,
-    ) -> Result<Vec<PathBuf>, WriteError> {
-        let mut made = HashMap::new();
-        files
-            .into_iter()
-            .map(|(file, expected)| self.back_up_in(&mut made, file, expected))
-            .collect()
-    }
-
-    /// `made` holds the folder made for this change in each profile folder.
-    fn back_up_in(
-        &self,
-        made: &mut HashMap<PathBuf, PathBuf>,
-        file: &Path,
-        expected: Fingerprint,
-    ) -> Result<PathBuf, WriteError> {
         let mut state = self.state();
         let name = file_name(file);
         if let Some(kept) = state.kept.get(file) {
@@ -179,7 +166,48 @@ impl BackupSession {
                 return Ok(kept.folder.clone());
             }
         }
-        self.first_backup(&mut state, made, file, &name, expected)
+        self.first_backup(&mut state, &mut HashMap::new(), file, &name, expected)
+    }
+
+    /// Makes sure there is a backup of everything a copy involves, exactly
+    /// as it is now: the source, and each of the `targets` about to be
+    /// written. The backups made now share one new folder in each profile
+    /// folder.
+    ///
+    /// Every file is checked first, so a file that is no longer what was
+    /// examined stops the copy before any backup is made.
+    ///
+    /// The source is backed up because it is where the player changes things
+    /// in the game: copying from it again and again leaves a history of it.
+    /// It gets no new backup if any backup of it, from this run or an earlier
+    /// one, already holds the same. That backup covers no write, so it is not
+    /// recorded here: the source can't be written because of it, and a later
+    /// save or restore of the source still makes its own.
+    ///
+    /// Targets reuse only this session's own backups, as
+    /// [`back_up_what_it_holds_now`](Self::back_up_what_it_holds_now) does.
+    pub fn back_up_for_copy(
+        &self,
+        source: (&Path, Fingerprint),
+        targets: &[(&Path, Fingerprint)],
+    ) -> Result<CopyBackups, WriteError> {
+        let mut state = self.state();
+        let (source, source_expected) = source;
+        let source_size = read_expected(source, source_expected)?.len() as u64;
+        for (file, expected) in targets {
+            read_expected(file, *expected)?;
+        }
+
+        let mut made = HashMap::new();
+        let source = match folder_of_same(source, source_expected, source_size) {
+            Some(folder) => folder,
+            None => self.new_backup(&mut made, source, &file_name(source), source_expected)?,
+        };
+        let targets = targets
+            .iter()
+            .map(|(file, expected)| self.back_up_now_in(&mut state, &mut made, file, *expected))
+            .collect::<Result<_, _>>()?;
+        Ok(CopyBackups { source, targets })
     }
 
     /// Makes sure there is a backup of `file` exactly as it is now, and
@@ -194,17 +222,28 @@ impl BackupSession {
         file: &Path,
         expected: Fingerprint,
     ) -> Result<PathBuf, WriteError> {
-        let mut state = self.state();
+        self.back_up_now_in(&mut self.state(), &mut HashMap::new(), file, expected)
+    }
+
+    /// [`back_up_what_it_holds_now`](Self::back_up_what_it_holds_now), where
+    /// `made` holds the folder made for this change in each profile folder.
+    fn back_up_now_in(
+        &self,
+        state: &mut State,
+        made: &mut HashMap<PathBuf, PathBuf>,
+        file: &Path,
+        expected: Fingerprint,
+    ) -> Result<PathBuf, WriteError> {
         let name = file_name(file);
         let Some(kept) = state.kept.get(file).filter(|kept| {
             kept.current == expected && holds(&kept.folder.join(&name), kept.original)
         }) else {
-            return self.first_backup(&mut state, &mut HashMap::new(), file, &name, expected);
+            return self.first_backup(state, made, file, &name, expected);
         };
         if let Some(folder) = kept.folder_holding(&name, expected) {
             return Ok(folder.to_path_buf());
         }
-        let folder = self.new_backup(&mut HashMap::new(), file, &name, expected)?;
+        let folder = self.new_backup(made, file, &name, expected)?;
         // The first backup is still the one later saves go by, so this one
         // is noted beside it, not in its place.
         if let Some(kept) = state.kept.get_mut(file) {
@@ -259,13 +298,15 @@ impl BackupSession {
 
     /// Replaces the contents of `path` with `data`.
     ///
-    /// Refused unless [`back_up`](Self::back_up) or
-    /// [`back_up_what_it_holds_now`](Self::back_up_what_it_holds_now) has
-    /// covered the contents being replaced. The file is left untouched unless it still has the
-    /// contents that were examined earlier. The new contents go to a
-    /// temporary file beside it, which is flushed to disk and then swapped
-    /// in atomically, so the file is never seen half-written. Finally the
-    /// file is read back and compared.
+    /// Refused unless one of this session's backups covers the contents being
+    /// replaced: [`back_up`](Self::back_up),
+    /// [`back_up_what_it_holds_now`](Self::back_up_what_it_holds_now), or
+    /// being a target in [`back_up_for_copy`](Self::back_up_for_copy). The
+    /// file is left untouched unless it still has the contents that were
+    /// examined earlier. The new contents go to a temporary file beside it,
+    /// which is flushed to disk and then swapped in atomically, so the file
+    /// is never seen half-written. Finally the file is read back and
+    /// compared.
     pub fn replace_file(
         &self,
         path: &Path,
@@ -321,6 +362,19 @@ fn create_backup_folder(profile_dir: &Path, stamp: &str) -> Result<PathBuf, Writ
     ))
 }
 
+/// Reads a file about to be backed up, which must hold exactly the contents
+/// that were examined earlier.
+fn read_expected(file: &Path, expected: Fingerprint) -> Result<Vec<u8>, WriteError> {
+    let bytes = read_settings_bytes(file).map_err(|error| WriteError::BackupFailed {
+        file: file_name(file),
+        reason: inspect_reason(error),
+    })?;
+    if Fingerprint::of(&bytes) != expected {
+        return Err(WriteError::BackupMismatch(file_name(file)));
+    }
+    Ok(bytes)
+}
+
 /// Copies `file` into `backup_dir` and proves the copy is exactly the
 /// contents that were examined earlier.
 ///
@@ -333,10 +387,7 @@ fn copy_verified(file: &Path, backup_dir: &Path, expected: Fingerprint) -> Resul
         file: name.clone(),
         reason,
     };
-    let original = read_settings_bytes(file).map_err(|error| failed(inspect_reason(error)))?;
-    if Fingerprint::of(&original) != expected {
-        return Err(WriteError::BackupMismatch(name));
-    }
+    let original = read_expected(file, expected)?;
     let destination = backup_dir.join(&name);
     fs::OpenOptions::new()
         .write(true)
@@ -862,6 +913,8 @@ mod tests {
         let third = dir.path().join("core_char_3.dat");
         fs::write(&second, b"two").unwrap();
         fs::write(&third, b"three").unwrap();
+        let source = dir.path().join("core_char_9.dat");
+        fs::write(&source, b"source").unwrap();
         let of = Fingerprint::of;
         // A clock that has moved on every time it is looked at.
         let ticks = std::sync::atomic::AtomicUsize::new(1);
@@ -871,11 +924,18 @@ mod tests {
         });
 
         let folders = session
-            .back_up_together([(first.as_path(), of(b"one")), (&second, of(b"two"))])
+            .back_up_for_copy(
+                (&source, of(b"source")),
+                &[(&first, of(b"one")), (&second, of(b"two"))],
+            )
             .unwrap();
         let together = backups(&dir).join("20261223-084351");
-        assert_eq!(folders, [together.clone(), together.clone()]);
-        assert_eq!(names(&together), ["core_char_2.dat", "core_user_1.dat"]);
+        assert_eq!(folders.source, together);
+        assert_eq!(folders.targets, [together.clone(), together.clone()]);
+        assert_eq!(
+            names(&together),
+            ["core_char_2.dat", "core_char_9.dat", "core_user_1.dat"]
+        );
 
         // Another file changed later says so, though the first folder has
         // room for it, and so does the backup made before a restore.
@@ -894,16 +954,23 @@ mod tests {
     fn a_folder_already_holding_a_backup_of_the_file_is_not_used_again() {
         // The backup just made is altered before the same change is done.
         let (dir, path) = folder_with("core_user_1.dat", b"original");
-        let first = backups(&dir).join("S");
-        let files = (0..2).map(|turn| {
-            if turn == 1 {
-                fs::write(first.join("core_user_1.dat"), b"tampered").unwrap();
-            }
-            (path.as_path(), Fingerprint::of(b"original"))
-        });
-        let folders = session().back_up_together(files).unwrap();
-        let second = backups(&dir).join("S-2");
-        assert_eq!(folders, [first.clone(), second.clone()]);
+        let session = session();
+        let mut made = HashMap::new();
+        let mut back_up = || {
+            session
+                .back_up_now_in(
+                    &mut session.state(),
+                    &mut made,
+                    &path,
+                    Fingerprint::of(b"original"),
+                )
+                .unwrap()
+        };
+        let first = back_up();
+        assert_eq!(first, backups(&dir).join("S"));
+        fs::write(first.join("core_user_1.dat"), b"tampered").unwrap();
+        let second = back_up();
+        assert_eq!(second, backups(&dir).join("S-2"));
         assert_eq!(
             fs::read(first.join("core_user_1.dat")).unwrap(),
             b"tampered"
@@ -912,6 +979,73 @@ mod tests {
             fs::read(second.join("core_user_1.dat")).unwrap(),
             b"original"
         );
+    }
+
+    #[test]
+    fn backing_up_a_copys_source_does_not_make_it_writable() {
+        let (dir, source) = folder_with("core_user_1.dat", b"main");
+        let target = dir.path().join("core_user_2.dat");
+        fs::write(&target, b"alt").unwrap();
+        let session = session();
+        let of = Fingerprint::of;
+        session
+            .back_up_for_copy((&source, of(b"main")), &[(&target, of(b"alt"))])
+            .unwrap();
+        assert_eq!(
+            session.replace_file(&source, b"edited", of(b"main")),
+            Err(WriteError::NotBackedUp)
+        );
+        assert_eq!(fs::read(&source).unwrap(), b"main");
+        session.replace_file(&target, b"main", of(b"alt")).unwrap();
+    }
+
+    #[test]
+    fn copying_from_a_file_does_not_disturb_what_its_own_changes_keep() {
+        // The file was edited here, then copied from, then edited again.
+        let (dir, source) = folder_with("core_user_1.dat", b"original");
+        let target = dir.path().join("core_user_2.dat");
+        fs::write(&target, b"alt").unwrap();
+        let session = session();
+        let of = Fingerprint::of;
+        let first = session.back_up(&source, of(b"original")).unwrap();
+        session
+            .replace_file(&source, b"edited", of(b"original"))
+            .unwrap();
+        let copy = session
+            .back_up_for_copy((&source, of(b"edited")), &[(&target, of(b"alt"))])
+            .unwrap();
+        assert_eq!(copy.source, backups(&dir).join("S-2"));
+        assert_eq!(
+            fs::read(copy.source.join("core_user_1.dat")).unwrap(),
+            b"edited"
+        );
+        // Saves still go by the first backup, and may go on.
+        assert_eq!(session.back_up(&source, of(b"edited")), Ok(first));
+        session
+            .replace_file(&source, b"edited again", of(b"edited"))
+            .unwrap();
+    }
+
+    #[test]
+    fn a_copy_checks_every_file_before_it_makes_any_backup() {
+        let (dir, source) = folder_with("core_user_1.dat", b"main");
+        let good = dir.path().join("core_user_2.dat");
+        let changed = dir.path().join("core_user_3.dat");
+        fs::write(&good, b"alt").unwrap();
+        fs::write(&changed, b"saved by the game").unwrap();
+        let of = Fingerprint::of;
+        assert_eq!(
+            session().back_up_for_copy(
+                (&source, of(b"main")),
+                &[(&good, of(b"alt")), (&changed, of(b"as checked"))]
+            ),
+            Err(WriteError::BackupMismatch("core_user_3.dat".to_owned()))
+        );
+        assert_eq!(
+            session().back_up_for_copy((&source, of(b"as checked")), &[(&good, of(b"alt"))]),
+            Err(WriteError::BackupMismatch("core_user_1.dat".to_owned()))
+        );
+        assert!(!backups(&dir).exists());
     }
 
     #[test]
