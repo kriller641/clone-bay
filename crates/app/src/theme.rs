@@ -36,6 +36,10 @@ const CORNER: CornerRadius = CornerRadius::same(4);
 /// The height of a row in the file lists.
 pub const ROW_HEIGHT: f32 = 26.0;
 
+/// The space before what a row starts with, so the outline round the row the
+/// keyboard is on doesn't cover it.
+pub const ROW_INSET: f32 = 8.0;
+
 /// Gives the whole app its look. The app is always dark, whatever the
 /// system setting, so it looks the same on every PC.
 pub fn apply(ctx: &egui::Context) {

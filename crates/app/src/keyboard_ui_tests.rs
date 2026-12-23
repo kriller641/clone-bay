@@ -510,3 +510,34 @@ fn the_profile_list_and_the_text_boxes_have_names_for_screen_readers() {
     let folder = ui.get_by_label("Folder that holds your EVE settings:");
     assert_eq!(folder.accesskit_node().role(), Role::TextInput);
 }
+
+#[test]
+fn the_outline_leaves_the_start_of_a_row_clear() {
+    const CLEAR: f32 = 4.0;
+    let (_dir, mut ui) = app();
+    click(&mut ui, "101");
+    let [outline] = outlines(&ui)[..] else {
+        panic!("one outline")
+    };
+    let starts: Vec<f32> = ui
+        .get_all_by_label("no label")
+        .map(|name| name.rect().min.x)
+        .collect();
+    assert!(starts.iter().all(|x| *x >= outline.min.x + CLEAR));
+    // The column's title stays above the names.
+    assert_eq!(ui.get_by_label("Name").rect().min.x, starts[0]);
+
+    // The copy screen's rows start with a tick box.
+    click(&mut ui, "Copy onto other files");
+    click(&mut ui, "ID");
+    focus(&mut ui, List::Targets);
+    let [outline] = outlines(&ui)[..] else {
+        panic!("one outline")
+    };
+    let tick = ui
+        .get_all_by_role(egui::accesskit::Role::CheckBox)
+        .map(|tick| tick.rect())
+        .find(|tick| outline.y_range().contains(tick.center().y))
+        .unwrap();
+    assert!(tick.min.x >= outline.min.x + CLEAR, "{tick} {outline}");
+}

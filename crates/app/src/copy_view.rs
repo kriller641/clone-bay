@@ -356,7 +356,7 @@ fn target_rows(
         // However short the window, the list stays above the buttons.
         .min_scrolled_height(0.0)
         .animate_scrolling(false)
-        .column(Column::exact(22.0))
+        .column(Column::exact(22.0 + theme::ROW_INSET))
         // The name gets whatever the others leave, as in the file list.
         .column(
             Column::remainder()
@@ -396,6 +396,7 @@ fn target_rows(
                 let candidate = &candidates[index];
                 let usable = candidate.unusable.is_none();
                 table_row.col(|ui| {
+                    ui.add_space(theme::ROW_INSET);
                     row_tick(ui, candidate.ticked, usable, &describe(candidate));
                 });
                 table_row.col(|ui| {

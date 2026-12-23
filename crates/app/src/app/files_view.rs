@@ -176,6 +176,9 @@ impl App {
                 ];
                 for (title, column) in columns {
                     header.col(|ui| {
+                        if column == SortColumn::Name {
+                            ui.add_space(theme::ROW_INSET);
+                        }
                         let header = sort_header(ui, title, column, state.sort);
                         if header.clicked() {
                             clicked_header = Some(column);
@@ -192,6 +195,7 @@ impl App {
                     let selected = state.selected_file.as_ref() == Some(&entry.path);
                     table_row.set_selected(selected);
                     table_row.col(|ui| {
+                        ui.add_space(theme::ROW_INSET);
                         let name = name_cell(&state.names, entry.kind, entry.id);
                         let unusable = matches!(row.status, Status::Unreadable(_));
                         match (name, entry.kind) {
