@@ -1,8 +1,8 @@
 //! Putting a settings file back the way one of its backups holds it.
 //!
-//! A restore is a write like any other: the file as it is now is backed up
-//! first, so a restore can itself be undone, and the backup it comes from is
-//! never changed.
+//! The file exactly as it is now is always backed up first, even when this
+//! run of the app has changed it before, so a restore can itself be undone.
+//! The backup it comes from is never changed.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -128,8 +128,8 @@ pub fn backups_folder(profile: &Path) -> PathBuf {
     profile.join(BACKUP_ROOTS[0])
 }
 
-/// The backups in a profile's [`backups_folder`]: one folder for each time
-/// the app was opened and changed files there.
+/// The backups in a profile's [`backups_folder`]: one folder for each change
+/// that needed a new backup.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackupRuns {
     /// How many backup folders there are.
@@ -216,7 +216,7 @@ pub fn restore(
         return Err(RestoreError::AlreadyHolds);
     }
 
-    let folder = backups.back_up(file, opened_as)?;
+    let folder = backups.back_up_what_it_holds_now(file, opened_as)?;
     backups.replace_file(file, &data, opened_as)?;
     Ok(folder)
 }

@@ -5,6 +5,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use clone_bay_core::copy::{execute_copy, plan_copy};
 use clone_bay_core::platform::EveStatus;
 use clone_bay_core::restore::{list_backups, restore, Backup, RestoreError};
 use clone_bay_core::safe_write::{BackupSession, Fingerprint, WriteError};
@@ -372,9 +373,10 @@ fn a_backup_identical_to_the_file_changes_nothing() {
 }
 
 #[test]
-fn restoring_after_an_edit_in_the_same_run_keeps_the_first_backup() {
+fn restoring_after_an_edit_in_the_same_run_keeps_both_versions() {
     // The file was edited earlier in this run, then the user restores the
-    // backup that edit made. That backup is the original and stays as it is.
+    // backup that edit made. That backup is the original and stays as it is,
+    // and what the edit left is kept too.
     let (dir, file) = profile(&settings(0));
     let session = BackupSession::new("S");
     session
@@ -394,7 +396,86 @@ fn restoring_after_an_edit_in_the_same_run_keeps_the_first_backup() {
         &session,
     )
     .unwrap();
-    assert_eq!(folder, dir.path().join("clone-bay-backups/S"));
+    assert_eq!(folder, dir.path().join("clone-bay-backups/S-2"));
+    assert_eq!(fs::read(folder.join(NAME)).unwrap(), settings(5));
     assert_eq!(fs::read(&file).unwrap(), settings(0));
     assert_eq!(fs::read(&backup.path).unwrap(), settings(0));
+}
+
+#[test]
+fn backups_made_in_one_run_are_listed_with_their_own_times() {
+    let (_dir, file) = profile(&settings(0));
+    // The restore comes a minute after the edit.
+    let times = std::sync::Mutex::new(vec!["20261223-084450", "20261223-084350"]);
+    let session = BackupSession::stamped_by(move || times.lock().unwrap().pop().unwrap().into());
+    let original = Fingerprint::of(&settings(0));
+    session.back_up(&file, original).unwrap();
+    session.replace_file(&file, &settings(5), original).unwrap();
+    let first = the_one(&file);
+    let edited = Fingerprint::of(&settings(5));
+    restore(
+        &file,
+        edited,
+        &first,
+        EveStatus::NotRunning,
+        false,
+        &session,
+    )
+    .unwrap();
+
+    let backups = list_backups(&file);
+    let times: Vec<String> = backups
+        .iter()
+        .map(|backup| backup.taken.unwrap().format("%H:%M:%S").to_string())
+        .collect();
+    assert_eq!(times, ["08:44:50", "08:43:50"]);
+    assert_eq!(fs::read(&backups[0].path).unwrap(), settings(5));
+    assert_eq!(fs::read(&backups[1].path).unwrap(), settings(0));
+}
+
+#[test]
+fn a_copy_an_edit_and_a_restore_in_one_run_can_all_be_undone() {
+    let (dir, file) = profile(&settings(0));
+    let source = dir.path().join("core_user_9.dat");
+    fs::write(&source, settings(4)).unwrap();
+    let session = BackupSession::new("S");
+
+    // Copied onto, then edited.
+    let plan = plan_copy(&source, std::slice::from_ref(&file), &|_| {}).unwrap();
+    execute_copy(&plan, EveStatus::NotRunning, false, &session, &|_| {}).unwrap();
+    assert_eq!(fs::read(&file).unwrap(), settings(4));
+    let copied = Fingerprint::of(&settings(4));
+    session.back_up(&file, copied).unwrap();
+    session.replace_file(&file, &settings(5), copied).unwrap();
+
+    let restore_from = |backup: &Backup, held: i64| {
+        restore(
+            &file,
+            Fingerprint::of(&settings(held)),
+            backup,
+            EveStatus::NotRunning,
+            false,
+            &session,
+        )
+        .unwrap()
+    };
+    // Back to the original: the copied and edited version is kept.
+    let original = the_one(&file);
+    let edited = restore_from(&original, 5).join(NAME);
+    assert_eq!(fs::read(&file).unwrap(), settings(0));
+    assert_eq!(fs::read(&edited).unwrap(), settings(5));
+
+    // And it can be brought back, which needs no third backup: the first
+    // already holds exactly what this replaces.
+    let backups = list_backups(&file);
+    assert_eq!(backups.len(), 2);
+    let undo = backups.iter().find(|backup| backup.path == edited).unwrap();
+    let folder = restore_from(undo, 0);
+    assert_eq!(Some(folder.as_path()), original.path.parent());
+    assert_eq!(fs::read(&file).unwrap(), settings(5));
+    assert_eq!(list_backups(&file).len(), 2);
+
+    // Neither backup was changed on the way.
+    assert_eq!(fs::read(&original.path).unwrap(), settings(0));
+    assert_eq!(fs::read(&edited).unwrap(), settings(5));
 }

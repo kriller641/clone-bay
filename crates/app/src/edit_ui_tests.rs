@@ -195,7 +195,13 @@ fn a_changed_switch_is_saved_with_a_backup() {
 
     save(&mut ui);
     let backup = dir.path().join("clone-bay-backups").join("T");
-    ui.get_by_label(format!("Saved. The original was backed up in {}", backup.display()).as_str());
+    ui.get_by_label(
+        format!(
+            "Saved. Backed up in {}, as it was before Clone Bay first changed it.",
+            backup.display()
+        )
+        .as_str(),
+    );
     assert_eq!(fs::read(backup.join("core_user_1.dat")).unwrap(), before);
     let kind = FileKind::Account;
     assert_eq!(
@@ -388,7 +394,13 @@ fn saving_twice_while_the_app_is_open_keeps_one_backup() {
 
     let all = dir.path().join("clone-bay-backups");
     let backup = all.join("T");
-    ui.get_by_label(format!("Saved. The original was backed up in {}", backup.display()).as_str());
+    ui.get_by_label(
+        format!(
+            "Saved. Backed up in {}, as it was before Clone Bay first changed it.",
+            backup.display()
+        )
+        .as_str(),
+    );
     assert_eq!(fs::read_dir(&all).unwrap().count(), 1);
     assert_eq!(fs::read(backup.join("core_user_1.dat")).unwrap(), before);
 }
@@ -1652,4 +1664,113 @@ fn add_ship_is_above_the_ships_already_listed() {
         add < first_row,
         "Add ship is at {add}, the list starts at {first_row}"
     );
+}
+
+/// Turns the mouse wheel down over the middle of the window.
+fn scroll_down(ui: &mut Ui, points: f32) {
+    scroll_down_at(ui, egui::pos2(360.0, 200.0), points);
+}
+
+fn scroll_down_at(ui: &mut Ui, at: egui::Pos2, points: f32) {
+    ui.hover_at(at);
+    ui.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, -points),
+        phase: egui::TouchPhase::Move,
+        modifiers: egui::Modifiers::NONE,
+    });
+    ui.run_steps(20);
+}
+
+#[test]
+fn each_file_opens_at_the_top_and_stays_put_while_it_is_edited_and_saved() {
+    let dir = profile();
+    let mut ui = harness_with(dir.path(), services(EveStatus::NotRunning));
+    ui.set_size(egui::vec2(720.0, 360.0));
+    settle(&mut ui);
+    let first_heading = |ui: &Ui| {
+        let heading = flow(ui).rows[0].setting.heading;
+        ui.get_by_label(heading).rect().top()
+    };
+    let open = |ui: &mut Ui, id: &str| {
+        click(ui, id);
+        click(ui, "Edit settings");
+        settle(ui);
+    };
+
+    open(&mut ui, "1");
+    let top = first_heading(&ui);
+    assert!(top > 0.0);
+    scroll_down(&mut ui, 300.0);
+    let scrolled = first_heading(&ui);
+    assert!(scrolled < top - 100.0, "{scrolled} {top}");
+
+    // Editing and saving leave it where it is.
+    set_draft(&mut ui, "camera_shake", Content::Switch(false));
+    settle(&mut ui);
+    assert_eq!(first_heading(&ui), scrolled);
+    save(&mut ui);
+    assert!(flow(&ui).saving.saved_to.is_some());
+    ui.run_steps(20);
+    assert_eq!(first_heading(&ui), scrolled);
+
+    // Another file starts at the top, and so does the same one again.
+    for id in ["2", "1"] {
+        click(&mut ui, "Back to the file list");
+        open(&mut ui, id);
+        assert_eq!(first_heading(&ui), top, "file {id}");
+        scroll_down(&mut ui, 300.0);
+        assert!(first_heading(&ui) < top - 100.0, "file {id}");
+    }
+}
+
+#[test]
+fn every_screen_for_one_file_starts_at_the_top() {
+    let dir = profile();
+    // Enough backups and other accounts to scroll.
+    for n in 10..40 {
+        let folder = dir
+            .path()
+            .join("clone-bay-backups")
+            .join(format!("20261001-1000{n}"));
+        fs::create_dir_all(&folder).unwrap();
+        fs::copy(
+            dir.path().join("core_user_1.dat"),
+            folder.join("core_user_1.dat"),
+        )
+        .unwrap();
+        fs::copy(
+            dir.path().join("core_user_1.dat"),
+            dir.path().join(format!("core_user_{n}.dat")),
+        )
+        .unwrap();
+    }
+    let mut ui = harness_with(dir.path(), services(EveStatus::NotRunning));
+    ui.set_size(egui::vec2(720.0, 360.0));
+    settle(&mut ui);
+    click(&mut ui, "ID");
+    let mut tops = Vec::new();
+    for _ in 0..2 {
+        click(&mut ui, "1");
+        click(&mut ui, "Restore from a backup");
+        let landmark = "Backups, newest first";
+        let top = ui.get_by_label(landmark).rect().top();
+        tops.push(top);
+        scroll_down(&mut ui, 200.0);
+        assert!(ui.get_by_label(landmark).rect().top() < top - 50.0);
+        press_esc(&mut ui);
+    }
+    assert_eq!(tops[0], tops[1]);
+
+    // The files to copy onto are only drawn while they are in view.
+    for time in ["first", "second"] {
+        click(&mut ui, "1");
+        click(&mut ui, "Copy to other files");
+        let flow = ui.state().state.copy().unwrap();
+        let first = flow.candidates[flow.visible()[0]].entry.id.to_string();
+        assert!(shows(&ui, &first), "the {time} time");
+        scroll_down_at(&mut ui, egui::pos2(500.0, 260.0), 400.0);
+        assert!(!shows(&ui, &first), "the {time} time");
+        press_esc(&mut ui);
+    }
 }

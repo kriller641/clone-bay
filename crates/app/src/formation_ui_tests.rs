@@ -258,7 +258,13 @@ fn a_formation_added_from_a_preset_is_saved_with_a_backup() {
 
     save(&mut ui);
     let backup = dir.path().join("clone-bay-backups").join("T");
-    ui.get_by_label(format!("Saved. The original was backed up in {}", backup.display()).as_str());
+    ui.get_by_label(
+        format!(
+            "Saved. Backed up in {}, as it was before Clone Bay first changed it.",
+            backup.display()
+        )
+        .as_str(),
+    );
     assert_eq!(fs::read(backup.join("core_user_1.dat")).unwrap(), before);
     let saved = on_disk(dir.path());
     assert_eq!(

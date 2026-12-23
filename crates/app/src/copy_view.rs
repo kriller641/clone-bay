@@ -8,25 +8,22 @@ use clone_bay_core::discovery::{file_name, FileKind};
 use eframe::egui;
 use egui_extras::{Column, TableBuilder};
 
-use crate::copy_flow::{ChatPicker, CopyFlow, Stage};
+use crate::copy_flow::{
+    go_on_label, go_on_note, holds_note, kept_summary, Candidate, ChatPicker, CopyFlow, Stage,
+};
+use crate::list_keys::{self, List};
 use crate::list_model::screen_title;
-use crate::list_model::{counted, format_age, format_size, SortColumn};
+use crate::list_model::{counted, format_age, format_size, kind_label, SortColumn};
+use crate::saving::{backed_up_text, BACKED_UP_DETAIL};
 use crate::theme::{self, ROW_HEIGHT};
 use crate::widgets::Request;
 use crate::widgets::{
-    eve_closed_box, footer, marker, note, primary_button, problem_line, sort_header, steps,
+    eve_closed_box, footer, marker, named, note, primary_button, problem_line, row_tick,
+    sort_header, steps,
 };
 
 /// The steps of a copy, as shown at the top of every copy screen.
 const STEPS: [&str; 3] = ["Choose", "Review", "Done"];
-
-/// What each kind of file keeps, in the user's words.
-pub fn kept_summary(kind: FileKind) -> &'static str {
-    match kind {
-        FileKind::Account => "module rack layout, weapon groups and drone groups",
-        FileKind::Character => "auto-repeat and auto-reload settings and chat channels",
-    }
-}
 
 /// Shown on the review when the copy won't pass on the tab the source's
 /// overview was left on.
@@ -105,8 +102,10 @@ pub fn source_title(flow: &CopyFlow) -> String {
 
 pub fn draw(ui: &mut egui::Ui, flow: &mut CopyFlow) -> Request {
     let mut request = Request::None;
-    // "Open the backup folder", acted on once the report is drawn.
+    // "Open the backup folder" and the offer to copy the other kind of file,
+    // acted on once the report is drawn.
     let mut open_backups = false;
+    let mut go_on = false;
     ui.add_space(4.0);
     steps(ui, &STEPS, flow.stage.step());
     ui.heading(egui::RichText::new(source_title(flow)).strong());
@@ -119,14 +118,29 @@ pub fn draw(ui: &mut egui::Ui, flow: &mut CopyFlow) -> Request {
         Stage::Done(result) => {
             footer(ui, |ui| {
                 problem_line(ui, flow.folder_problem.as_deref());
-                if ui.button("Back to the file list").clicked() {
-                    request = Request::Close;
+                let offer = flow.offers_other_kind();
+                if offer {
+                    ui.label(go_on_note(flow.source.kind));
                 }
+                ui.horizontal(|ui| {
+                    if ui.button("Back to the file list").clicked() {
+                        request = Request::Close;
+                    }
+                    if offer && ui.button(go_on_label(flow.source.kind)).clicked() {
+                        go_on = true;
+                    }
+                });
             });
             let mut every_file = flow.show_every_file;
             match result {
                 Ok(report) => {
-                    open_backups = done(ui, report, &|path| flow.name_of(path), &mut every_file);
+                    open_backups = egui::ScrollArea::vertical()
+                        .id_salt("result")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            done(ui, report, &|path| flow.title_of(path), &mut every_file)
+                        })
+                        .inner;
                 }
                 Err(reason) => {
                     let reason = crate::list_model::capitalise(reason);
@@ -138,6 +152,10 @@ pub fn draw(ui: &mut egui::Ui, flow: &mut CopyFlow) -> Request {
     }
     if open_backups {
         flow.show_backups();
+    }
+    if go_on {
+        flow.go_on_to_other_kind();
+        request = Request::Close;
     }
     request
 }
@@ -151,14 +169,6 @@ fn working(ui: &mut egui::Ui, what: &str, (done, total): (usize, usize)) {
 
 fn picking(ui: &mut egui::Ui, flow: &mut CopyFlow) -> Request {
     let mut request = Request::None;
-    let kept = kept_summary(flow.source.kind);
-    note(ui, theme::NOTE, |ui| {
-        ui.label(format!(
-            "Choose what to copy and which files to copy it onto. Each file always keeps its own \
-             {kept}."
-        ));
-    });
-    ui.add_space(6.0);
     if flow.candidates.is_empty() {
         ui.weak("There are no other files of this kind in this profile.");
         ui.add_space(8.0);
@@ -192,28 +202,39 @@ fn picking(ui: &mut egui::Ui, flow: &mut CopyFlow) -> Request {
             }
         });
     });
-    let list_height = ui.available_height().max(ROW_HEIGHT * 3.0);
+    // A column would otherwise reach down behind the buttons.
+    let height = ui.available_height();
     ui.columns(2, |columns| {
-        columns[0].set_max_height(list_height);
+        for column in columns.iter_mut() {
+            column.set_max_height(height);
+        }
         scope_picker(&mut columns[0], flow);
-        target_picker(&mut columns[1], flow, list_height);
+        target_picker(&mut columns[1], flow);
     });
     request
 }
 
-/// The left half of the picking screen: what to copy.
+/// The left half of the picking screen: what to copy. All of it scrolls, so
+/// in a small window it stays clear of the buttons.
 fn scope_picker(ui: &mut egui::Ui, flow: &mut CopyFlow) {
+    let kind = flow.source.kind;
     let scope = &mut flow.scope;
-    ui.strong("What to copy");
-    ui.radio_value(&mut scope.everything, true, "Everything");
-    ui.radio_value(&mut scope.everything, false, "Only what I tick");
-    if scope.everything {
-        return;
-    }
     egui::ScrollArea::vertical()
         .id_salt("scope")
         .auto_shrink([false, false])
         .show(ui, |ui| {
+            ui.strong("What to copy");
+            ui.radio_value(&mut scope.everything, true, "Everything");
+            ui.radio_value(&mut scope.everything, false, "Only what I tick");
+            note(ui, theme::NOTE, |ui| {
+                ui.vertical(|ui| {
+                    ui.label(holds_note(kind));
+                    ui.label(scope.kept_note(kind));
+                });
+            });
+            if scope.everything {
+                return;
+            }
             ui.indent("groups", |ui| {
                 for (group, ticked) in &mut scope.groups {
                     ui.checkbox(ticked, group.label);
@@ -254,14 +275,15 @@ fn chat_picker(ui: &mut egui::Ui, chat: &mut ChatPicker) {
 }
 
 /// The right half of the picking screen: which files to copy onto.
-fn target_picker(ui: &mut egui::Ui, flow: &mut CopyFlow, list_height: f32) {
+fn target_picker(ui: &mut egui::Ui, flow: &mut CopyFlow) {
     ui.strong("Copy onto");
-    ui.horizontal(|ui| {
-        ui.add(
+    ui.horizontal_wrapped(|ui| {
+        let search = ui.add(
             egui::TextEdit::singleline(&mut flow.search)
                 .hint_text("Search name or ID")
                 .desired_width(150.0),
         );
+        named(search, "Search name or ID");
         if ui.button("Tick all shown").clicked() {
             flow.tick_visible(true);
         }
@@ -272,29 +294,66 @@ fn target_picker(ui: &mut egui::Ui, flow: &mut CopyFlow, list_height: f32) {
     });
     ui.add_space(4.0);
     let visible = flow.visible();
+    // Room for the rows is what is left under the column headers.
+    let header_height = ROW_HEIGHT + ui.spacing().item_spacing.y;
+    let page = list_keys::rows_in(ui, ui.available_height() - header_height);
+    let mut scroll_to =
+        list_keys::step(ui, List::Targets).and_then(|step| flow.step_cursor(&visible, step, page));
+    if list_keys::space(ui, List::Targets) {
+        let shift = ui.input(|input| input.modifiers.shift);
+        scroll_to = flow.tick_cursor(&visible, shift);
+    }
+    let current = flow.keyboard_row(&visible);
+    if list_keys::arrived(ui, List::Targets, current.map(|row| visible[row])) {
+        scroll_to = current;
+    }
+    // Sideways only when the window is too narrow for the columns.
+    egui::ScrollArea::horizontal()
+        .id_salt("targets sideways")
+        .auto_shrink([false, false])
+        .show(ui, |ui| target_rows(ui, flow, &visible, scroll_to));
+}
+
+/// The table of files to copy onto, scrolled to show the row at `scroll_to`.
+fn target_rows(
+    ui: &mut egui::Ui,
+    flow: &mut CopyFlow,
+    visible: &[usize],
+    scroll_to: Option<usize>,
+) {
+    const SALT: &str = "targets";
     let now = SystemTime::now();
     let (candidates, sort) = (&flow.candidates, flow.sort);
+    let keyboard_row = flow.keyboard_row(visible);
     let mut clicked_header = None;
     let mut toggled = None;
+    let mut last_header = None;
+    let mut current = None;
+    let mut described = None;
     // Text in a row would otherwise be selectable and swallow the click
     // that is meant to tick the row.
     ui.style_mut().interaction.selectable_labels = false;
-    // Leave room for the heading, the search row and the column headers.
-    let body_height = (list_height - 3.0 * ROW_HEIGHT - 16.0).max(ROW_HEIGHT * 2.0);
-    TableBuilder::new(ui)
-        .id_salt("targets")
+    let mut table = TableBuilder::new(ui)
+        .id_salt(SALT)
         .striped(true)
         .resizable(true)
-        .sense(egui::Sense::click())
+        // Not a Tab stop each: the whole list is one (see `list_keys`).
+        .sense(egui::Sense::CLICK)
         // Cells would otherwise stack what they hold, at the top of the row.
         .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
         .auto_shrink(false)
-        .max_scroll_height(body_height)
+        // However short the window, the list stays above the buttons.
+        .min_scrolled_height(0.0)
+        .animate_scrolling(false)
         .column(Column::exact(22.0))
         .column(Column::initial(170.0).at_least(80.0).clip(true))
         .column(Column::auto().at_least(100.0))
         .column(Column::auto().at_least(70.0))
-        .column(Column::remainder().clip(true))
+        .column(Column::remainder().at_least(110.0).clip(true));
+    if let Some(row) = scroll_to {
+        table = table.scroll_to_row(row, None);
+    }
+    let shown = table
         .header(ROW_HEIGHT, |mut header| {
             header.col(|_| {});
             let columns = [
@@ -305,23 +364,22 @@ fn target_picker(ui: &mut egui::Ui, flow: &mut CopyFlow, list_height: f32) {
             ];
             for (title, column) in columns {
                 header.col(|ui| {
-                    if sort_header(ui, title, column, sort) {
+                    let header = sort_header(ui, title, column, sort);
+                    if header.clicked() {
                         clicked_header = Some(column);
                     }
+                    last_header = Some(header.id);
                 });
             }
         })
         .body(|body| {
             body.rows(ROW_HEIGHT, visible.len(), |mut table_row| {
-                let index = visible[table_row.index()];
+                let place = table_row.index();
+                let index = visible[place];
                 let candidate = &candidates[index];
                 let usable = candidate.unusable.is_none();
                 table_row.col(|ui| {
-                    let mut ticked = candidate.ticked;
-                    let tick = egui::Checkbox::without_text(&mut ticked);
-                    if ui.add_enabled(usable, tick).changed() {
-                        toggled = Some(index);
-                    }
+                    row_tick(ui, candidate.ticked, usable, &describe(candidate));
                 });
                 table_row.col(|ui| {
                     match (&candidate.name, candidate.entry.kind) {
@@ -350,49 +408,104 @@ fn target_picker(ui: &mut egui::Ui, flow: &mut CopyFlow, list_height: f32) {
                     ui.weak(format_age(candidate.entry.modified, now));
                 });
                 // Clicking anywhere in a row ticks it.
-                if table_row.response().clicked() {
+                let response = table_row.response();
+                if response.clicked() {
                     toggled = Some(index);
+                }
+                if keyboard_row == Some(place) {
+                    current = Some(response.rect);
+                    let tick = if candidate.ticked {
+                        "ticked"
+                    } else {
+                        "not ticked"
+                    };
+                    described = Some(match usable {
+                        true => format!("{}, {tick}", describe(candidate)),
+                        false => format!("{}, can't be used", describe(candidate)),
+                    });
                 }
             });
         });
+    list_keys::tab_stop(
+        ui,
+        list_keys::Table {
+            list: List::Targets,
+            rows: shown.inner_rect,
+            current,
+            described,
+            salt: SALT,
+            columns: 5,
+            last_header,
+        },
+    );
     if let Some(column) = clicked_header {
         flow.sort = flow.sort.clicked(column);
     }
     if let Some(index) = toggled {
         let shift = ui.input(|input| input.modifiers.shift);
         flow.click_row(index, shift);
+        // So the arrow keys carry on from the row clicked.
+        flow.put_cursor(index);
+        list_keys::take_keyboard(ui, List::Targets);
     }
 }
 
-/// Which targets of a plan the review lists, by their place in the plan:
-/// all of them, or only the ones that will be skipped.
-pub fn review_rows(plan: &CopyPlan, every_file: bool) -> Vec<usize> {
-    (0..plan.targets.len())
-        .filter(|&index| every_file || matches!(plan.targets[index].action, Action::Skip { .. }))
-        .collect()
+/// What a screen reader says for a row of the list.
+fn describe(candidate: &Candidate) -> String {
+    let entry = &candidate.entry;
+    let kind_and_id = format!("{} {}", kind_label(entry.kind), entry.id);
+    match &candidate.name {
+        Some(name) => format!("{name}, {kind_and_id}"),
+        None => kind_and_id,
+    }
+}
+
+/// The targets of a plan by their place in it, in the order the review lists
+/// them: those that will be overwritten, then those that will be skipped.
+pub fn review_rows(plan: &CopyPlan) -> Vec<usize> {
+    let skipped = |&index: &usize| matches!(plan.targets[index].action, Action::Skip { .. });
+    let (skipped, overwritten): (Vec<usize>, Vec<usize>) =
+        (0..plan.targets.len()).partition(skipped);
+    overwritten.into_iter().chain(skipped).collect()
+}
+
+/// The room for a file's name, then for its file name, in a list of files.
+const TITLE_WIDTH: f32 = 220.0;
+const FILE_NAME_WIDTH: f32 = 170.0;
+
+/// One file in the review or the result: whose it is, its file name, and
+/// what will happen or happened to it, wrapped if it is long.
+fn file_row(ui: &mut egui::Ui, place: usize, title: &str, path: &Path, text: egui::RichText) {
+    let fill = if place.is_multiple_of(2) {
+        ui.visuals().faint_bg_color
+    } else {
+        egui::Color32::TRANSPARENT
+    };
+    let cell = |ui: &mut egui::Ui, width: f32, label: egui::Label| {
+        let size = egui::vec2(width, ui.text_style_height(&egui::TextStyle::Body));
+        let layout = egui::Layout::left_to_right(egui::Align::Center);
+        ui.allocate_ui_with_layout(size, layout, |ui| {
+            ui.set_min_width(width);
+            ui.add(label.truncate());
+        });
+    };
+    egui::Frame::new()
+        .fill(fill)
+        .inner_margin(egui::Margin::symmetric(4, 3))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal_top(|ui| {
+                let title = egui::RichText::new(title).strong();
+                cell(ui, TITLE_WIDTH, egui::Label::new(title));
+                let name = egui::RichText::new(file_name(path)).monospace().weak();
+                cell(ui, FILE_NAME_WIDTH, egui::Label::new(name));
+                ui.add(egui::Label::new(text).wrap());
+            });
+        });
 }
 
 fn reviewing(ui: &mut egui::Ui, flow: &mut CopyFlow) -> Request {
     let mut request = Request::None;
-    {
-        let Stage::Reviewing(plan) = &flow.stage else {
-            return request;
-        };
-        ui.strong(review_headline(plan));
-        ui.label(format!("Copying: {}.", flow.scope.summary()));
-        if plan.resets_overview_tab() {
-            ui.label(FIRST_TAB_NOTE);
-        }
-    }
-    note(ui, theme::NOTE, |ui| {
-        ui.strong("Nothing has been changed yet.");
-        ui.label(
-            "Before a file is overwritten, its original is saved in clone-bay-backups \
-             inside the profile folder.",
-        );
-    });
-    ui.add_space(6.0);
-
     // The buttons first, so they keep their place at the bottom (see
     // `footer`). Pressing one may end the review, so the plan is looked at
     // again below.
@@ -420,34 +533,33 @@ fn reviewing(ui: &mut egui::Ui, flow: &mut CopyFlow) -> Request {
         return request;
     };
 
-    // Only the files that won't be copied onto are listed, unless the user
-    // asks for all of them: hundreds of lines saying the same thing hide the
-    // few that matter.
-    let rows = review_rows(plan, flow.show_every_file);
-    ui.horizontal(|ui| {
-        ui.checkbox(&mut flow.show_every_file, "Show every file");
-        if rows.is_empty() {
-            ui.weak("No problems found: every file ticked will be copied onto.");
-        } else if !flow.show_every_file {
-            ui.weak("Only the files that will be skipped are listed.");
-        }
-    });
+    // All of it scrolls, not just the list, so the list can be read however
+    // small the window is.
     egui::ScrollArea::vertical()
+        .id_salt(("review", flow.reviews))
         .auto_shrink([false, false])
-        .show_rows(ui, ROW_HEIGHT, rows.len(), |ui, range| {
-            egui::Grid::new("plan").striped(true).show(ui, |ui| {
-                for target in rows[range].iter().map(|&index| &plan.targets[index]) {
-                    ui.monospace(file_name(&target.path));
-                    ui.label(flow.name_of(&target.path).unwrap_or_default());
-                    let text = action_text(&target.action, plan.kind);
-                    if matches!(target.action, Action::Skip { .. }) {
-                        ui.colored_label(ui.visuals().warn_fg_color, text);
-                    } else {
-                        ui.label(text);
-                    }
-                    ui.end_row();
-                }
+        .show(ui, |ui| {
+            ui.strong(review_headline(plan));
+            ui.label(format!("Copying: {}.", flow.scope.summary()));
+            if plan.resets_overview_tab() {
+                ui.label(FIRST_TAB_NOTE);
+            }
+            note(ui, theme::NOTE, |ui| {
+                ui.strong("Nothing has been changed yet.");
+                ui.label(
+                    "Each file is backed up before Clone Bay first changes it, in \
+                     clone-bay-backups in the profile folder.",
+                );
             });
+            ui.add_space(6.0);
+            for (place, index) in review_rows(plan).into_iter().enumerate() {
+                let target = &plan.targets[index];
+                let mut text = egui::RichText::new(action_text(&target.action, plan.kind));
+                if matches!(target.action, Action::Skip { .. }) {
+                    text = text.color(ui.visuals().warn_fg_color);
+                }
+                file_row(ui, place, &flow.title_of(&target.path), &target.path, text);
+            }
         });
     request
 }
@@ -460,10 +572,10 @@ pub fn result_rows(report: &CopyReport, every_file: bool) -> Vec<usize> {
         .collect()
 }
 
-fn done<'a>(
+fn done(
     ui: &mut egui::Ui,
     report: &CopyReport,
-    name_of: &dyn Fn(&Path) -> Option<&'a str>,
+    title_of: &dyn Fn(&Path) -> String,
     every_file: &mut bool,
 ) -> bool {
     if report.failed() > 0 {
@@ -471,19 +583,22 @@ fn done<'a>(
     } else {
         ui.strong(result_headline(report));
     }
-    ui.label("The originals were saved in:");
-    let mut open = false;
-    ui.horizontal_wrapped(|ui| {
-        ui.monospace(report.backup_dir.display().to_string());
-        open = ui
-            .button("Open the backup folder")
-            .on_hover_text("Shows the folder in File Explorer")
-            .clicked();
-    });
+    let backed_up = report
+        .outcomes
+        .iter()
+        .filter(|(_, outcome)| !matches!(outcome, Outcome::Skipped(_)))
+        .count();
+    ui.label(backed_up_text(&report.backup_dir, backed_up))
+        .on_hover_text(BACKED_UP_DETAIL);
+    let open = ui
+        .button("Open the backup folder")
+        .on_hover_text("Shows the folder in File Explorer")
+        .clicked();
     ui.weak("To undo a file: select it in the file list and choose \"Restore from a backup\".");
     ui.add_space(6.0);
-    // As on the review: the headline is the summary, and only the files
-    // that were not copied onto are listed unless all are asked for.
+    // The headline is the summary, and only the files that were not copied
+    // onto are listed unless all are asked for: the review has already named
+    // every file, and a long list would hide the few that matter now.
     let rows = result_rows(report, *every_file);
     ui.horizontal(|ui| {
         ui.checkbox(every_file, "Show every file");
@@ -493,23 +608,16 @@ fn done<'a>(
             ui.weak("Only the files that were not copied onto are listed.");
         }
     });
-    egui::ScrollArea::vertical()
-        .auto_shrink([false, false])
-        .show_rows(ui, ROW_HEIGHT, rows.len(), |ui, range| {
-            egui::Grid::new("outcomes").striped(true).show(ui, |ui| {
-                for (path, outcome) in rows[range].iter().map(|&index| &report.outcomes[index]) {
-                    ui.monospace(file_name(path));
-                    ui.label(name_of(path).unwrap_or_default());
-                    let text = outcome_text(outcome);
-                    match outcome {
-                        Outcome::Written => ui.label(text),
-                        Outcome::Skipped(_) => ui.colored_label(ui.visuals().warn_fg_color, text),
-                        Outcome::Failed(_) => ui.colored_label(ui.visuals().error_fg_color, text),
-                    };
-                    ui.end_row();
-                }
-            });
-        });
+    for (place, index) in rows.into_iter().enumerate() {
+        let (path, outcome) = &report.outcomes[index];
+        let text = egui::RichText::new(outcome_text(outcome));
+        let text = match outcome {
+            Outcome::Written => text,
+            Outcome::Skipped(_) => text.color(ui.visuals().warn_fg_color),
+            Outcome::Failed(_) => text.color(ui.visuals().error_fg_color),
+        };
+        file_row(ui, place, &title_of(path), path, text);
+    }
     open
 }
 
@@ -577,7 +685,7 @@ mod tests {
         );
 
         let harness = Harness::new_ui(|ui| {
-            done(ui, &mixed, &|_| None, &mut false);
+            done(ui, &mixed, &|_| String::new(), &mut false);
         });
         harness.get_by_label("Only the files that were not copied onto are listed.");
         harness.get_by_label("core_user_1.dat");
@@ -589,7 +697,7 @@ mod tests {
         let clean = report(&[Outcome::Written, Outcome::Written]);
         assert!(result_rows(&clean, false).is_empty());
         let harness = Harness::new_ui(|ui| {
-            done(ui, &clean, &|_| None, &mut false);
+            done(ui, &clean, &|_| String::new(), &mut false);
         });
         harness.get_by_label("Copied to 2 files.");
         harness.get_by_label("Every file was copied onto.");
@@ -603,16 +711,21 @@ mod tests {
             Outcome::Skipped("the file is read-only".into()),
             Outcome::Failed("it couldn't be written (denied), so it was left untouched".into()),
         ]);
-        let name_of = |path: &Path| {
-            path.ends_with("core_user_1.dat")
-                .then_some("Second account")
+        let title_of = |path: &Path| {
+            if path.ends_with("core_user_1.dat") {
+                "Second account".to_owned()
+            } else {
+                "Another account".to_owned()
+            }
         };
         // With every file asked for.
         let harness = Harness::new_ui(|ui| {
-            done(ui, &report, &name_of, &mut true);
+            done(ui, &report, &title_of, &mut true);
         });
         harness.get_by_label("Copied to 1 file. 1 file skipped. 1 file could not be copied.");
-        harness.get_by_label("backups");
+        harness.get_by_label(
+            "Backed up in backups, as they were before Clone Bay first changed them.",
+        );
         harness.get_by_label("core_user_0.dat");
         harness.get_by_label("Copied");
         harness.get_by_label("core_user_1.dat");

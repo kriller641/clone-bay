@@ -10,14 +10,16 @@ use eframe::egui;
 use egui_extras::{Column, TableBuilder};
 
 mod files_view;
+mod status_view;
 
 use crate::about_view;
 use crate::copy_view;
 use crate::edit_view;
 use crate::formation_view;
+use crate::list_keys::{self, List};
 use crate::list_model::{
-    counted, display_name, format_age, format_size, kind_label, mains_first, name_cell,
-    status_label, tally, visible_rows, KindFilter, SortColumn, Status,
+    counted, display_name, format_age, format_size, kind_label, name_cell, status_label, tally,
+    KindFilter, Row, SortColumn, Status,
 };
 use crate::restore_view;
 use crate::state::{Leaving, RowAction, Screen, State};
@@ -26,7 +28,7 @@ use crate::theme;
 use crate::update_flow::{Notice, UpdateFlow};
 use crate::widgets::Request;
 use crate::widgets::{
-    back_requested, marker, note, panel_frame, primary_button, remember_typing, sort_header,
+    back_requested, marker, named, note, panel_frame, primary_button, remember_typing, sort_header,
 };
 use crate::window_fit::WindowFit;
 
@@ -175,34 +177,6 @@ impl App {
         }
     }
 
-    /// The version, the About button and the tick box, at the right of the
-    /// status bar.
-    fn update_status(&mut self, ui: &mut egui::Ui) {
-        let mut about = false;
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if let Some(update) = &mut self.state.update {
-                let mut on = update.checking();
-                if ui
-                    .checkbox(&mut on, "Check for updates when Clone Bay opens")
-                    .changed()
-                {
-                    update.set_checking(on);
-                }
-                ui.separator();
-            }
-            about = ui
-                .button("About")
-                .on_hover_text("What Clone Bay does, where your backups are, and the credits")
-                .clicked();
-            if let Some(update) = &self.state.update {
-                ui.weak(format!("Version {}", update.running()));
-            }
-        });
-        if about {
-            self.state.open_about();
-        }
-    }
-
     /// The window's close button: closes, or keeps the window open and
     /// says why (see `State::window_close_requested`).
     fn handle_close(&mut self, ui: &egui::Ui) {
@@ -266,45 +240,30 @@ impl App {
         // Esc and the mouse's back button, on every screen but the list.
         // Read before the screen is drawn: see `back_requested`.
         let back = !matches!(self.state.screen, Screen::Files) && back_requested(ui);
-        let State { screen, names, .. } = &mut self.state;
+        let State {
+            screen,
+            names,
+            screens_opened,
+            ..
+        } = &mut self.state;
+        // Each opening of a screen gets widget IDs of its own. egui keeps how
+        // far a list is scrolled by its ID, so a screen always starts at the
+        // top, not where the last file was left.
+        let opened = *screens_opened;
+        let mut show = |contents: &mut dyn FnMut(&mut egui::Ui) -> Request| {
+            let shown = egui::CentralPanel::default().show(ui, |ui| {
+                ui.push_id(("screen", opened), |ui| contents(ui)).inner
+            });
+            Some(shown.inner == Request::Close)
+        };
         let close = match screen {
             Screen::Files => None,
-            Screen::Formations(flow) => Some(
-                egui::CentralPanel::default()
-                    .show(ui, |ui| formation_view::draw(ui, flow))
-                    .inner
-                    == Request::Close,
-            ),
-            Screen::Tabs(flow) => Some(
-                egui::CentralPanel::default()
-                    .show(ui, |ui| tab_view::draw(ui, flow))
-                    .inner
-                    == Request::Close,
-            ),
-            Screen::Restore(flow) => Some(
-                egui::CentralPanel::default()
-                    .show(ui, |ui| restore_view::draw(ui, flow))
-                    .inner
-                    == Request::Close,
-            ),
-            Screen::Edit(flow) => Some(
-                egui::CentralPanel::default()
-                    .show(ui, |ui| edit_view::draw(ui, flow, names))
-                    .inner
-                    == Request::Close,
-            ),
-            Screen::Copy(flow) => Some(
-                egui::CentralPanel::default()
-                    .show(ui, |ui| copy_view::draw(ui, flow))
-                    .inner
-                    == Request::Close,
-            ),
-            Screen::About(flow) => Some(
-                egui::CentralPanel::default()
-                    .show(ui, |ui| about_view::draw(ui, flow))
-                    .inner
-                    == Request::Close,
-            ),
+            Screen::Formations(flow) => show(&mut |ui| formation_view::draw(ui, flow)),
+            Screen::Tabs(flow) => show(&mut |ui| tab_view::draw(ui, flow)),
+            Screen::Restore(flow) => show(&mut |ui| restore_view::draw(ui, flow)),
+            Screen::Edit(flow) => show(&mut |ui| edit_view::draw(ui, flow, names)),
+            Screen::Copy(flow) => show(&mut |ui| copy_view::draw(ui, flow)),
+            Screen::About(flow) => show(&mut |ui| about_view::draw(ui, flow)),
         };
         if let Some(close) = close {
             remember_typing(ui);
@@ -326,18 +285,9 @@ impl App {
         egui::Panel::top("toolbar")
             .frame(frame)
             .show(ui, |ui| self.toolbar(ui));
-        egui::Panel::bottom("status").frame(frame).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(tally(&self.state.rows));
-                ui.separator();
-                ui.weak("Files are only changed when you copy, save or restore, and are backed up first.");
-                if let Some(note) = self.state.names_note() {
-                    ui.separator();
-                    ui.weak(note);
-                }
-                self.update_status(ui);
-            });
-        });
+        egui::Panel::bottom("status")
+            .frame(frame)
+            .show(ui, |ui| self.status_bar(ui));
         if !self.state.profiles.is_empty() {
             egui::Panel::right("details")
                 .frame(frame)

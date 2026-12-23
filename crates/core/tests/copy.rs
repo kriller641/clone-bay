@@ -748,10 +748,20 @@ fn a_target_the_game_changed_between_copies_is_backed_up_again() {
         saved_by_game["core_user_2.dat"]
     );
     assert_eq!(
-        after["clone-bay-backups/T/core_user_3.dat"],
+        after["clone-bay-backups/T-2/core_user_3.dat"],
         saved_by_game["core_user_3.dat"]
     );
-    // The backups are in two folders, so the report names the one above.
+    // One copy, one new folder.
+    assert_eq!(report.backup_dir, folder.path("clone-bay-backups/T-2"));
+
+    // Copied onto again with another file: the two backups are in two
+    // folders, so the report names the one above.
+    let fourth = folder.put("core_user_4.dat", &account(4, Some(&[40])));
+    let targets = [folder.path("core_user_2.dat"), fourth];
+    let other = folder.put("core_user_5.dat", &account(5, None));
+    let plan = plan_copy(&other, &targets, &quiet).unwrap();
+    let report = execute_copy(&plan, EveStatus::NotRunning, false, &run, &quiet).unwrap();
+    assert_eq!(report.written(), 2);
     assert_eq!(report.backup_dir, folder.path("clone-bay-backups"));
 }
 

@@ -11,12 +11,15 @@ use clone_bay_core::copy::{
     execute_copy, plan_copy_scoped, source_chat_channels, CopyPlan, CopyReport, ExecuteError,
 };
 use clone_bay_core::copy_choices::{CopyChoices, ScopeChoice};
-use clone_bay_core::discovery::SettingsFileEntry;
+use clone_bay_core::discovery::{FileKind, SettingsFileEntry};
 use clone_bay_core::groups::{groups_for, has_chat_channels, Channel, Group, Scope, Selection};
 use clone_bay_core::names::NameBook;
 
 use crate::background::{poll, Polled};
-use crate::list_model::{compare_entries, display_name, matches_search, Row, Sort, Status};
+use crate::list_keys::{self, Step};
+use crate::list_model::{
+    capitalise, compare_entries, display_name, kind_label, matches_search, Row, Sort, Status,
+};
 use crate::services::Services;
 use crate::services::Wake;
 
@@ -28,6 +31,75 @@ const CHECK_LOST: &str = "Checking the files stopped unexpectedly. Nothing was c
 const COPY_LOST: &str = "The copy stopped unexpectedly, so some files may have been changed. \
                          Check them in the file list, and restore any that look wrong from \
                          their backups";
+
+/// What each kind of file keeps, in the user's words.
+pub fn kept_summary(kind: FileKind) -> &'static str {
+    match kind {
+        FileKind::Account => "module rack layout, weapon groups and drone groups",
+        FileKind::Character => "auto-repeat and auto-reload settings and chat channels",
+    }
+}
+
+/// What a player finds in each kind of file (see `core::groups`). A character
+/// file's chat channels are left to [`ScopePicker::kept_note`]: they are only
+/// copied when ticked, so naming them here would promise too much.
+fn contents_summary(kind: FileKind) -> &'static str {
+    match kind {
+        FileKind::Account => {
+            "overview, shortcuts, probe formations, sound, graphics and market settings"
+        }
+        FileKind::Character => "window layout, Neocom, info and dock panels, and orbit distances",
+    }
+}
+
+/// The kind of file EVE keeps the rest of a player's settings in.
+pub fn other_kind(kind: FileKind) -> FileKind {
+    match kind {
+        FileKind::Account => FileKind::Character,
+        FileKind::Character => FileKind::Account,
+    }
+}
+
+/// "a character" or "an account".
+fn a_kind(kind: FileKind) -> &'static str {
+    match kind {
+        FileKind::Account => "an account",
+        FileKind::Character => "a character",
+    }
+}
+
+/// What a file of this kind holds, and what it doesn't: EVE splits a
+/// player's settings over two files, which surprises people in game.
+pub fn holds_note(kind: FileKind) -> String {
+    let other = other_kind(kind);
+    format!(
+        "{} file holds the {}. The {} are in {} file: to copy those too, copy {} as well.",
+        capitalise(a_kind(kind)),
+        contents_summary(kind),
+        contents_summary(other),
+        a_kind(other),
+        a_kind(other),
+    )
+}
+
+/// The offer, once `kind` has been copied, to go on to the other kind.
+pub fn go_on_note(kind: FileKind) -> String {
+    let other = other_kind(kind);
+    format!(
+        "The {} are in {} file. Clone Bay can't tell which account a character belongs to, so \
+         you choose the files.",
+        contents_summary(other),
+        a_kind(other),
+    )
+}
+
+/// What the button that takes up that offer says.
+pub fn go_on_label(kind: FileKind) -> &'static str {
+    match kind {
+        FileKind::Account => "Copy a character too",
+        FileKind::Character => "Copy an account too",
+    }
+}
 
 /// A file the settings could be copied onto.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -149,6 +221,34 @@ impl ScopePicker {
         })
     }
 
+    /// How many of the source's chat channels are chosen to be added.
+    fn channels_chosen(&self) -> usize {
+        match self.scope() {
+            Scope::Everything => 0,
+            Scope::Selected(selection) => selection.chat_channels.map_or(0, |ids| ids.len()),
+        }
+    }
+
+    /// What every file of this kind keeps, whatever is copied onto it, as
+    /// things are ticked now.
+    pub fn kept_note(&self, kind: FileKind) -> String {
+        if self.channels_chosen() == 0 {
+            let kept = format!("Each file always keeps its own {}.", kept_summary(kind));
+            let offered = self
+                .chat
+                .as_ref()
+                .is_some_and(|chat| chat.problem.is_none() && !chat.channels.is_empty());
+            return if self.everything && offered {
+                format!("{kept} To add chat channels, choose \"Only what I tick\".")
+            } else {
+                kept
+            };
+        }
+        "Each file always keeps its own auto-repeat and auto-reload settings. The chat channels \
+         you tick are added to those it has; none are removed."
+            .to_owned()
+    }
+
     /// Whether anything at all is chosen.
     pub fn chooses_something(&self) -> bool {
         match self.scope() {
@@ -231,13 +331,23 @@ pub struct CopyFlow {
     /// The row last clicked without Shift: where a Shift-click's range
     /// starts from.
     anchor: Option<usize>,
+    /// The row the keyboard is on, by its place in `candidates`.
+    cursor: Option<usize>,
+    /// Whether the profile has files of the other kind to go on to.
+    other_kind_listed: bool,
+    /// The kind of file to list next, when the user takes up the offer to
+    /// copy the other kind too.
+    pub go_on_with: Option<FileKind>,
+    /// How many plans have been reviewed. Each new list of files starts at
+    /// its top.
+    pub reviews: usize,
     pub stage: Stage,
     /// Why the last attempt to copy was refused, shown on the review screen.
     pub refusal: Option<String>,
     /// Why the backup folder couldn't be opened from the result screen.
     pub folder_problem: Option<String>,
-    /// Whether the review lists every file, or only the ones that will be
-    /// skipped.
+    /// Whether the result lists every file, or only the ones that were not
+    /// copied onto.
     pub show_every_file: bool,
     /// Set when it couldn't be checked whether EVE is running, so the user
     /// has to vouch for it.
@@ -302,6 +412,10 @@ impl CopyFlow {
             search: String::new(),
             sort: Sort::default(),
             anchor: None,
+            cursor: None,
+            other_kind_listed: rows.iter().any(|row| row.entry.kind != source.kind),
+            go_on_with: None,
+            reviews: 0,
             stage: Stage::Picking,
             refusal: None,
             folder_problem: None,
@@ -385,12 +499,65 @@ impl CopyFlow {
         self.anchor = Some(index);
     }
 
-    /// The name of the target at `path`, when it has one.
-    pub fn name_of(&self, path: &Path) -> Option<&str> {
+    /// The place in `visible`, the files listed, of the row the keyboard is
+    /// on: the first when it has been on none, or that one isn't listed.
+    pub fn keyboard_row(&self, visible: &[usize]) -> Option<usize> {
+        let current = visible.iter().position(|&index| Some(index) == self.cursor);
+        list_keys::start(current, visible.len())
+    }
+
+    /// Puts the keyboard on the row of the candidate at `index`.
+    pub fn put_cursor(&mut self, index: usize) {
+        self.cursor = Some(index);
+    }
+
+    /// Moves the keyboard through `visible`, the files listed. Returns the
+    /// place in it of the row it is on now.
+    pub fn step_cursor(&mut self, visible: &[usize], step: Step, page: usize) -> Option<usize> {
+        let row = self.keyboard_row(visible)?;
+        let next = list_keys::after(row, visible.len(), step, page)?;
+        self.cursor = Some(visible[next]);
+        Some(next)
+    }
+
+    /// Space in the list: ticks or unticks the row the keyboard is on, as a
+    /// click on it does. Returns its place in `visible`. A file searched out
+    /// of view is never ticked.
+    pub fn tick_cursor(&mut self, visible: &[usize], shift: bool) -> Option<usize> {
+        let row = self.keyboard_row(visible)?;
+        self.put_cursor(visible[row]);
+        self.click_row(visible[row], shift);
+        Some(row)
+    }
+
+    /// The offer to copy the other kind of file too: only once something
+    /// was copied, and only when the profile has any.
+    pub fn offers_other_kind(&self) -> bool {
+        self.other_kind_listed
+            && matches!(&self.stage, Stage::Done(Ok(report)) if report.written() > 0)
+    }
+
+    /// The user took up that offer. The file list then shows that kind.
+    pub fn go_on_to_other_kind(&mut self) {
+        if self.offers_other_kind() {
+            self.go_on_with = Some(other_kind(self.source.kind));
+        }
+    }
+
+    /// What to call the target at `path`: its name, or its kind and ID.
+    pub fn title_of(&self, path: &Path) -> String {
         self.candidates
             .iter()
             .find(|candidate| candidate.entry.path == path)
-            .and_then(|candidate| candidate.name.as_deref())
+            .map_or_else(String::new, |candidate| {
+                candidate.name.clone().unwrap_or_else(|| {
+                    format!(
+                        "{} {}",
+                        kind_label(candidate.entry.kind),
+                        candidate.entry.id
+                    )
+                })
+            })
     }
 
     /// Opens the folder the finished copy saved the originals in, in the
@@ -582,7 +749,10 @@ impl CopyFlow {
         };
         self.pending = None;
         match finished {
-            Finished::Planned(Ok(plan)) => self.stage = Stage::Reviewing(Box::new(plan)),
+            Finished::Planned(Ok(plan)) => {
+                self.reviews += 1;
+                self.stage = Stage::Reviewing(Box::new(plan));
+            }
             Finished::Planned(Err(reason)) => self.stage = Stage::Done(Err(reason)),
             Finished::Copied(_, Ok(report)) => self.stage = Stage::Done(Ok(report)),
             // EVE is running, or might be: nothing was touched and the plan

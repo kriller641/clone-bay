@@ -124,7 +124,7 @@ impl Services {
     pub fn real() -> Self {
         Self {
             eve_status: Arc::new(clone_bay_core::platform::eve_status),
-            backups: Arc::new(BackupSession::starting_now()),
+            backups: Arc::new(BackupSession::stamped_by_clock()),
             name_source: Arc::new(Esi::new(env!("CARGO_PKG_VERSION"))),
             type_name_source: Arc::new(Esi::for_item_types(env!("CARGO_PKG_VERSION"))),
             names_file: clone_bay_core::platform::app_data_dir()

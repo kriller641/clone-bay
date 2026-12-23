@@ -25,7 +25,10 @@ mod formation_flow;
 #[cfg(test)]
 mod formation_ui_tests;
 mod formation_view;
+#[cfg(test)]
+mod keyboard_ui_tests;
 mod launch;
+mod list_keys;
 mod list_model;
 mod loader;
 #[cfg(test)]
@@ -36,6 +39,8 @@ mod restore_ui_tests;
 mod restore_view;
 mod saving;
 mod services;
+#[cfg(test)]
+mod small_window_ui_tests;
 mod state;
 mod tab_flow;
 #[cfg(test)]

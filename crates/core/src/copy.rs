@@ -401,13 +401,12 @@ pub fn execute_copy(
         return Err(ExecuteError::NothingToWrite);
     }
 
-    let mut folders = Vec::with_capacity(todo.len());
-    for (target, fingerprint) in &todo {
-        let folder = backups
-            .back_up(&target.path, *fingerprint)
-            .map_err(ExecuteError::Backup)?;
-        folders.push(folder);
-    }
+    let folders = backups
+        .back_up_together(
+            todo.iter()
+                .map(|(target, fingerprint)| (target.path.as_path(), *fingerprint)),
+        )
+        .map_err(ExecuteError::Backup)?;
 
     let mut attempted = 0;
     let outcomes = plan

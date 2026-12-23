@@ -4,7 +4,7 @@
 //! here.
 
 use std::fmt::Display;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
 use std::thread;
@@ -24,6 +24,22 @@ use crate::services::Wake;
 pub const SAVE_LOST: &str = "The save stopped unexpectedly, so it isn't known whether the file \
                              was changed. Go back to the file list and check it before trying \
                              again";
+
+/// Where the backups of the `files` just changed are, and what they hold:
+/// not always what was just replaced, because later changes keep the first
+/// backup. Said the same way after a copy and after a save.
+pub fn backed_up_text(folder: &Path, files: usize) -> String {
+    let as_before = if files == 1 {
+        "as it was before Clone Bay first changed it"
+    } else {
+        "as they were before Clone Bay first changed them"
+    };
+    format!("Backed up in {}, {as_before}.", folder.display())
+}
+
+/// The tooltip that says what "first" means there.
+pub const BACKED_UP_DETAIL: &str = "The first change since you opened Clone Bay, or since EVE \
+                                    last saved the file. Later changes keep that backup.";
 
 /// Why a save was refused, as each screen's core module reports it.
 pub trait SaveError: Display + Send + 'static {
@@ -90,6 +106,13 @@ impl<E: SaveError> Saving<E> {
             services,
             wake,
         }
+    }
+
+    /// What to say after a save.
+    pub fn saved_text(&self) -> Option<String> {
+        self.saved_to
+            .as_ref()
+            .map(|folder| format!("Saved. {}", backed_up_text(folder, 1)))
     }
 
     /// Whether a save is running, during which the screen can't be left.

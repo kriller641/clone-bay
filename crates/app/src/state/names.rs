@@ -20,6 +20,27 @@ pub(super) const TYPES_LOST: &str =
     "Looking up ship names stopped unexpectedly. Restart Clone Bay to try \
                           again";
 
+pub(super) const LOOKING_UP: &str = "Looking up character names…";
+const NO_CHARACTER_NAMES: &str = "Couldn't look up character names";
+const NO_SHIP_NAMES: &str = "Couldn't look up ship names";
+
+/// Something to say about names in the status bar: a few plain words, and
+/// the technical reason, shown when the pointer rests on them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamesNote {
+    pub text: &'static str,
+    pub detail: Option<String>,
+}
+
+impl NamesNote {
+    pub(super) fn new(text: &'static str, detail: &str) -> Self {
+        Self {
+            text,
+            detail: Some(capitalise(detail)),
+        }
+    }
+}
+
 impl State {
     /// Looks up the names of listed characters that aren't known yet, in
     /// the background. Does nothing if a lookup is already running; the
@@ -60,7 +81,7 @@ impl State {
                 // Not started again: whatever stopped it would likely stop
                 // it again.
                 self.names_task = None;
-                self.names_problem = Some(NAMES_LOST.to_owned());
+                self.names_problem = Some(NamesNote::new(NO_CHARACTER_NAMES, NAMES_LOST));
                 return;
             }
         };
@@ -70,7 +91,9 @@ impl State {
         for (id, name) in lookup.found {
             self.names.set_character(id, name);
         }
-        self.names_problem = lookup.stopped.map(|error| capitalise(&error.to_string()));
+        self.names_problem = lookup
+            .stopped
+            .map(|error| NamesNote::new(NO_CHARACTER_NAMES, &error.to_string()));
         if learned {
             self.save_names();
         }
@@ -83,16 +106,20 @@ impl State {
     pub(super) fn save_names(&mut self) {
         if let Some(file) = &self.services.names_file {
             if let Err(error) = self.names.save(file) {
-                self.names_problem = Some(format!("Couldn't save names ({error})"));
+                self.names_problem =
+                    Some(NamesNote::new("Couldn't save names", &error.to_string()));
             }
         }
     }
 
     /// A short note about names for the status line, when there is
     /// something to say.
-    pub fn names_note(&self) -> Option<String> {
+    pub fn names_note(&self) -> Option<NamesNote> {
         if self.names_task.is_some() {
-            Some("Looking up character names…".to_owned())
+            Some(NamesNote {
+                text: LOOKING_UP,
+                detail: None,
+            })
         } else {
             self.names_file_problem
                 .clone()
@@ -238,7 +265,7 @@ impl State {
             Polled::Ready(lookup) => lookup,
             Polled::Lost => {
                 self.types_task = None;
-                self.names_problem = Some(TYPES_LOST.to_owned());
+                self.names_problem = Some(NamesNote::new(NO_SHIP_NAMES, TYPES_LOST));
                 return;
             }
         };
@@ -248,7 +275,7 @@ impl State {
             self.names.set_item_type(id, name);
         }
         if let Some(error) = lookup.stopped {
-            self.names_problem = Some(capitalise(&error.to_string()));
+            self.names_problem = Some(NamesNote::new(NO_SHIP_NAMES, &error.to_string()));
         }
         if learned {
             self.save_names();

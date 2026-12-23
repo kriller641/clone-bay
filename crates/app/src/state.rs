@@ -14,8 +14,11 @@ use crate::about_flow::AboutFlow;
 use crate::copy_flow::{CopyFlow, Stage};
 use crate::edit_flow::EditFlow;
 use crate::formation_flow::FormationFlow;
+use crate::list_keys::{self, Step};
 use crate::list_model::capitalise;
-use crate::list_model::{display_name, tabs_button_label, KindFilter, Row, Sort, Status};
+use crate::list_model::{
+    display_name, mains_first, tabs_button_label, visible_rows, KindFilter, Row, Sort, Status,
+};
 use crate::loader::Loader;
 use crate::restore_flow::RestoreFlow;
 use crate::services::{Services, Wake};
@@ -23,13 +26,15 @@ use crate::tab_flow::TabFlow;
 use crate::update_flow::UpdateFlow;
 
 mod names;
+pub use names::NamesNote;
 
 /// What fills the window. One screen shows at a time.
 pub enum Screen {
     /// The list of files.
     Files,
-    /// The copy screens, for the file being copied from.
-    Copy(CopyFlow),
+    /// The copy screens, for the file being copied from. Boxed, like the
+    /// formation editor: it is larger than the other screens.
+    Copy(Box<CopyFlow>),
     /// The edit screen, for the file being edited.
     Edit(EditFlow),
     /// The probe formation editor, for one account. Boxed: it is much larger
@@ -100,6 +105,9 @@ pub struct State {
     pub main_prompt: Option<(FileKind, u64, bool)>,
     pub selected_file: Option<PathBuf>,
     pub screen: Screen,
+    /// How many screens have been opened, which tells one opening from the
+    /// next: see where `app` draws them.
+    pub screens_opened: u64,
     /// The user asked to leave a screen, or close the window, while it has
     /// changes not saved: waiting for them to say whether to lose the
     /// changes or stay.
@@ -115,10 +123,10 @@ pub struct State {
     /// Character names and account labels.
     pub names: NameBook,
     /// Why names couldn't be looked up or saved, if they couldn't.
-    pub names_problem: Option<String>,
+    pub names_problem: Option<NamesNote>,
     /// Why the saved names couldn't be read at start, if they couldn't.
     /// Kept apart so a later lookup doesn't hide it.
-    names_file_problem: Option<String>,
+    names_file_problem: Option<NamesNote>,
     names_task: Option<Receiver<Lookup>>,
     /// The account label being typed, kept as typed so spaces aren't
     /// trimmed away mid-word.
@@ -147,7 +155,10 @@ impl State {
                 Ok(names) => (names, None),
                 Err(error) => (
                     NameBook::default(),
-                    Some(format!("Couldn't read the saved names ({error})")),
+                    Some(NamesNote::new(
+                        "Couldn't read the saved names",
+                        &error.to_string(),
+                    )),
                 ),
             },
             None => (NameBook::default(), None),
@@ -159,6 +170,7 @@ impl State {
         let mut state = Self {
             update,
             screen: Screen::Files,
+            screens_opened: 0,
             leave_prompt: None,
             busy_notice: None,
             close_window: false,
@@ -214,12 +226,65 @@ impl State {
         let _ = about_seen::mark_seen(&file);
     }
 
+    fn show_screen(&mut self, screen: Screen) {
+        self.screen = screen;
+        self.screens_opened += 1;
+    }
+
+    /// The files to list, as places in `rows`, in the order shown.
+    pub fn visible_files(&self) -> Vec<usize> {
+        let visible = visible_rows(
+            &self.rows,
+            self.filter,
+            &self.search,
+            self.sort,
+            &self.names,
+        );
+        // Until the user sorts the list themselves, their main character
+        // and account stay at the top.
+        if self.mains_on_top {
+            mains_first(&self.rows, visible, &self.names)
+        } else {
+            visible
+        }
+    }
+
+    /// The place in `visible`, the files listed, of the row the keyboard is
+    /// on: the selected file's, or the first when that isn't listed.
+    pub fn keyboard_row(&self, visible: &[usize]) -> Option<usize> {
+        let selected = self.selected_file.as_ref();
+        let current = visible
+            .iter()
+            .position(|&row| Some(&self.rows[row].entry.path) == selected);
+        list_keys::start(current, visible.len())
+    }
+
+    /// Moves the selection through `visible`, the files listed, from the
+    /// keyboard. Returns the place in it of the file now selected.
+    pub fn step_selection(&mut self, visible: &[usize], step: Step, page: usize) -> Option<usize> {
+        let row = self.keyboard_row(visible)?;
+        let next = list_keys::after(row, visible.len(), step, page)?;
+        self.selected_file = Some(self.rows[visible[next]].entry.path.clone());
+        Some(next)
+    }
+
+    /// Space in the list: selects the row the keyboard is on. Returns its
+    /// place in `visible`.
+    pub fn select_keyboard_row(&mut self, visible: &[usize]) -> Option<usize> {
+        let row = self.keyboard_row(visible)?;
+        self.selected_file = Some(self.rows[visible[row]].entry.path.clone());
+        Some(row)
+    }
+
     /// Opens the About page, about the profile the file list shows.
     pub fn open_about(&mut self) {
         let profile = self
             .selected_profile
             .and_then(|index| self.profiles.get(index));
-        self.screen = Screen::About(AboutFlow::new(profile, self.services.clone()));
+        self.show_screen(Screen::About(AboutFlow::new(
+            profile,
+            self.services.clone(),
+        )));
     }
 
     /// Looks for settings profiles at `folder` and shows the first one.
@@ -342,7 +407,7 @@ impl State {
                 self.services.clone(),
                 Arc::clone(&self.wake),
             );
-            self.screen = Screen::Copy(flow);
+            self.show_screen(Screen::Copy(Box::new(flow)));
         }
     }
 
@@ -359,7 +424,7 @@ impl State {
                 self.services.clone(),
                 Arc::clone(&self.wake),
             );
-            self.screen = Screen::Edit(flow);
+            self.show_screen(Screen::Edit(flow));
             self.start_type_lookup();
         }
     }
@@ -386,7 +451,7 @@ impl State {
                 self.services.clone(),
                 Arc::clone(&self.wake),
             );
-            self.screen = Screen::Formations(Box::new(flow));
+            self.show_screen(Screen::Formations(Box::new(flow)));
         }
     }
 
@@ -403,7 +468,7 @@ impl State {
                 self.services.clone(),
                 Arc::clone(&self.wake),
             );
-            self.screen = Screen::Tabs(flow);
+            self.show_screen(Screen::Tabs(flow));
         }
     }
 
@@ -428,7 +493,7 @@ impl State {
                 self.services.clone(),
                 Arc::clone(&self.wake),
             );
-            self.screen = Screen::Restore(flow);
+            self.show_screen(Screen::Restore(flow));
         }
     }
 
@@ -662,14 +727,23 @@ impl State {
             return;
         }
         self.leave_prompt = None;
+        let mut go_on_with = None;
         let choice_problem = match &mut self.screen {
             Screen::Copy(flow) => {
                 flow.remember_choice();
+                go_on_with = flow.go_on_with;
                 flow.choice_problem.take()
             }
             _ => None,
         };
         self.screen = Screen::Files;
+        if let Some(kind) = go_on_with {
+            // The user picks the file to copy from next. Which account a
+            // character belongs to isn't known, so none is picked for them.
+            self.filter = KindFilter::only(kind);
+            self.search.clear();
+            self.selected_file = None;
+        }
         if changed {
             // Sizes, times and contents may all be different now.
             self.rescan();
@@ -837,7 +911,7 @@ mod tests {
     use std::thread;
     use std::time::{Duration, Instant};
 
-    use super::names::{NAMES_LOST, TYPES_LOST};
+    use super::names::{LOOKING_UP, NAMES_LOST, TYPES_LOST};
     use super::test_support::{eve_root, state, SMALL_SETTINGS};
     use super::*;
 
@@ -845,19 +919,20 @@ mod tests {
     fn a_name_lookup_that_stops_without_a_word_is_reported_and_not_waited_for() {
         let mut state = state(None);
         state.names_task = Some(crate::background::lost());
-        assert_eq!(
-            state.names_note().as_deref(),
-            Some("Looking up character names…")
-        );
+        assert_eq!(state.names_note().map(|note| note.text), Some(LOOKING_UP));
         state.receive();
         assert!(state.names_task.is_none());
-        assert_eq!(state.names_note().as_deref(), Some(NAMES_LOST));
+        let note = state.names_note().unwrap();
+        assert_eq!(note.text, "Couldn't look up character names");
+        assert_eq!(note.detail.as_deref(), Some(NAMES_LOST));
 
         state.names_problem = None;
         state.types_task = Some(crate::background::lost());
         state.receive();
         assert!(state.types_task.is_none());
-        assert_eq!(state.names_note().as_deref(), Some(TYPES_LOST));
+        let note = state.names_note().unwrap();
+        assert_eq!(note.text, "Couldn't look up ship names");
+        assert_eq!(note.detail.as_deref(), Some(TYPES_LOST));
     }
 
     fn settle(state: &mut State) {

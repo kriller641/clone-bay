@@ -31,6 +31,14 @@ pub enum KindFilter {
 }
 
 impl KindFilter {
+    /// The filter that lists only this kind of file.
+    pub fn only(kind: FileKind) -> Self {
+        match kind {
+            FileKind::Character => Self::Characters,
+            FileKind::Account => Self::Accounts,
+        }
+    }
+
     fn allows(self, kind: FileKind) -> bool {
         match self {
             Self::All => true,

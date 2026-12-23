@@ -12,7 +12,8 @@ first time you run it. Choose "More info", then "Run anyway".
 
 - **Copies settings** from one character or account onto others: everything,
   or only the parts you choose. Each character keeps its own ship and module
-  setup.
+  setup. EVE keeps a character's window layout and an account's overview in
+  separate files; the app says which file holds what.
 - **Edits individual settings**, such as orbit and warp-to distances, scanning,
   the autopilot, camera and sound.
 - **Edits probe formations** and shares them with friends.
@@ -24,7 +25,10 @@ first time you run it. Choose "More info", then "Run anyway".
 
 - Close EVE first: the app won't change anything while EVE is running.
 - Every file is backed up before it is changed, to `clone-bay-backups` in
-  the settings folder. To undo, close EVE and choose "Restore from a backup".
+  the settings folder. Several changes to a file while the app is open share
+  one backup, of the file as it was before the first of them.
+- To undo, close EVE and choose "Restore from a backup". A restore first
+  backs up exactly what it replaces, so it can be undone too.
 - Anything the app can't read with certainty is left alone.
 
 Character, ship and system names are looked up from CCP's public API. Once a

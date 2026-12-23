@@ -212,8 +212,8 @@ fn backups(ui: &mut egui::Ui, flow: &mut AboutFlow) {
         }
         ui.add_space(4.0);
         ui.weak(
-            "Each backup is a file as it was before Clone Bay changed it. Clone Bay never \
-             deletes them. To undo a change, select the file in the list and choose \"Restore \
+            "Each backup is a file as it was before Clone Bay changed or restored it. Clone Bay \
+             never deletes them. To undo a change, select the file in the list and choose \"Restore \
              from a backup\".",
         );
         if open {

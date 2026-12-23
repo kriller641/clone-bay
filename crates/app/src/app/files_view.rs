@@ -8,14 +8,14 @@ impl App {
         ui.add_space(4.0);
         // What applies to the whole profile, then what narrows the list.
         ui.horizontal(|ui| {
-            ui.label("Profile");
+            let caption = ui.label("Profile");
             let current = self
                 .state
                 .selected_profile
                 .and_then(|index| self.state.profiles.get(index))
                 .map_or_else(|| "None".to_owned(), profile_label);
             let mut chosen = None;
-            egui::ComboBox::from_id_salt("profile")
+            let list = egui::ComboBox::from_id_salt("profile")
                 .selected_text(current)
                 .width(360.0)
                 .show_ui(ui, |ui| {
@@ -29,6 +29,7 @@ impl App {
                         }
                     }
                 });
+            list.response.labelled_by(caption.id);
             if let Some(index) = chosen {
                 self.state.select_profile(index);
             }
@@ -51,11 +52,12 @@ impl App {
             }
         });
         ui.horizontal(|ui| {
-            ui.add(
+            let search = ui.add(
                 egui::TextEdit::singleline(&mut self.state.search)
                     .hint_text("Search name or ID")
                     .desired_width(200.0),
             );
+            named(search, "Search name or ID");
             ui.selectable_value(&mut self.state.filter, KindFilter::All, "All");
             ui.selectable_value(&mut self.state.filter, KindFilter::Characters, "Characters");
             ui.selectable_value(&mut self.state.filter, KindFilter::Accounts, "Accounts");
@@ -64,13 +66,14 @@ impl App {
     }
 
     pub(super) fn folder_prompt(&mut self, ui: &mut egui::Ui) {
-        ui.label("Folder that holds your EVE settings:");
+        let caption = ui.label("Folder that holds your EVE settings:");
         ui.horizontal(|ui| {
             let edit = ui.add(
                 egui::TextEdit::singleline(&mut self.state.folder_input)
                     .hint_text(r"%LOCALAPPDATA%\CCP\EVE")
                     .desired_width(480.0),
             );
+            let edit = edit.labelled_by(caption.id);
             let entered =
                 edit.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
             if ui.button("Open").clicked() || entered {
@@ -81,29 +84,38 @@ impl App {
     }
 
     pub(super) fn file_table(&mut self, ui: &mut egui::Ui) {
-        let state = &self.state;
-        let visible = visible_rows(
-            &state.rows,
-            state.filter,
-            &state.search,
-            state.sort,
-            &state.names,
-        );
-        // Until the user sorts the list themselves, their main character
-        // and account stay at the top.
-        let visible = if state.mains_on_top {
-            mains_first(&state.rows, visible, &state.names)
-        } else {
-            visible
-        };
+        let visible = self.state.visible_files();
         if visible.is_empty() {
-            ui.weak(if state.rows.is_empty() {
+            ui.weak(if self.state.rows.is_empty() {
                 "This profile has no settings files."
             } else {
                 "No files match the search."
             });
             return;
         }
+        // Room for the rows is what is left under the column headers.
+        let header_height = theme::ROW_HEIGHT + ui.spacing().item_spacing.y;
+        let page = list_keys::rows_in(ui, ui.available_height() - header_height);
+        let mut scroll_to = list_keys::step(ui, List::Files)
+            .and_then(|step| self.state.step_selection(&visible, step, page));
+        if list_keys::space(ui, List::Files) {
+            scroll_to = self.state.select_keyboard_row(&visible);
+        }
+        let current = self.state.keyboard_row(&visible);
+        if list_keys::arrived(ui, List::Files, current.map(|row| visible[row])) {
+            scroll_to = current;
+        }
+        // Sideways only when the window is too narrow for the columns.
+        egui::ScrollArea::horizontal()
+            .auto_shrink([false, false])
+            .show(ui, |ui| self.file_rows(ui, &visible, scroll_to));
+    }
+
+    /// The table of files, scrolled to show the row at `scroll_to`.
+    fn file_rows(&mut self, ui: &mut egui::Ui, visible: &[usize], scroll_to: Option<usize>) {
+        const SALT: &str = "files";
+        let state = &self.state;
+        let keyboard_row = state.keyboard_row(visible);
         let now = SystemTime::now();
         // Text in a row would otherwise be selectable and swallow the click
         // that is meant to select the row.
@@ -111,17 +123,29 @@ impl App {
         let mut clicked_header = None;
         let mut clicked_file = None;
         let mut menu_action = None;
-        TableBuilder::new(ui)
+        let mut last_header = None;
+        let mut current = None;
+        let mut described = None;
+        let mut table = TableBuilder::new(ui)
+            .id_salt(SALT)
             .striped(true)
             .resizable(true)
-            .sense(egui::Sense::click())
+            // Not a Tab stop each: the whole list is one (see `list_keys`).
+            .sense(egui::Sense::CLICK)
+            // However short the window, the list stays inside it.
+            .min_scrolled_height(0.0)
+            .animate_scrolling(false)
             // Cells would otherwise stack what they hold, at the top of the row.
             .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
             .column(Column::initial(190.0).at_least(80.0).clip(true))
             .column(Column::auto().at_least(80.0))
             .column(Column::auto().at_least(120.0))
             .column(Column::auto().at_least(80.0))
-            .column(Column::remainder().clip(true))
+            .column(Column::remainder().at_least(110.0).clip(true));
+        if let Some(row) = scroll_to {
+            table = table.scroll_to_row(row, None);
+        }
+        let shown = table
             .header(theme::ROW_HEIGHT, |mut header| {
                 let columns = [
                     ("Name", SortColumn::Name),
@@ -132,17 +156,21 @@ impl App {
                 ];
                 for (title, column) in columns {
                     header.col(|ui| {
-                        if sort_header(ui, title, column, state.sort) {
+                        let header = sort_header(ui, title, column, state.sort);
+                        if header.clicked() {
                             clicked_header = Some(column);
                         }
+                        last_header = Some(header.id);
                     });
                 }
             })
             .body(|body| {
                 body.rows(theme::ROW_HEIGHT, visible.len(), |mut table_row| {
-                    let row = &state.rows[visible[table_row.index()]];
+                    let place = table_row.index();
+                    let row = &state.rows[visible[place]];
                     let entry = &row.entry;
-                    table_row.set_selected(state.selected_file.as_ref() == Some(&entry.path));
+                    let selected = state.selected_file.as_ref() == Some(&entry.path);
+                    table_row.set_selected(selected);
                     table_row.col(|ui| {
                         let name = name_cell(&state.names, entry.kind, entry.id);
                         let unusable = matches!(row.status, Status::Unreadable(_));
@@ -171,6 +199,14 @@ impl App {
                         ui.weak(format_age(entry.modified, now));
                     });
                     let response = table_row.response();
+                    if keyboard_row == Some(place) {
+                        current = Some(response.rect);
+                        let what = describe(state, row);
+                        described = Some(match selected {
+                            true => what,
+                            false => format!("{what}, not selected"),
+                        });
+                    }
                     // A right-click selects the row too, so the menu and the
                     // panel beside the list are about the same file.
                     if response.clicked() || response.secondary_clicked() {
@@ -178,12 +214,24 @@ impl App {
                     }
                     response.context_menu(|ui| {
                         if let Some(action) = row_menu(ui, state, entry.kind, entry.id) {
-                            menu_action = Some(action);
+                            menu_action = Some((entry.path.clone(), action));
                             ui.close();
                         }
                     });
                 });
             });
+        list_keys::tab_stop(
+            ui,
+            list_keys::Table {
+                list: List::Files,
+                rows: shown.inner_rect,
+                current,
+                described,
+                salt: SALT,
+                columns: 5,
+                last_header,
+            },
+        );
         if let Some(column) = clicked_header {
             // The user has chosen an order: stop holding the mains on top.
             self.state.mains_on_top = false;
@@ -191,8 +239,13 @@ impl App {
         }
         if let Some(path) = clicked_file {
             self.state.selected_file = Some(path);
+            // So the arrow keys carry on from the row clicked.
+            list_keys::take_keyboard(ui, List::Files);
         }
-        if let Some(action) = menu_action {
+        if let Some((path, action)) = menu_action {
+            // The menu is about the row it was opened on, whatever else may
+            // have happened to the selection since.
+            self.state.selected_file = Some(path);
             self.state.act_on_selected(action);
         }
     }
@@ -235,7 +288,17 @@ impl App {
         });
     }
 
+    /// The panel beside the list, about the selected file. All of it
+    /// scrolls, so everything can be reached in a small window.
     pub(super) fn details(&mut self, ui: &mut egui::Ui) {
+        // Another file starts at the top.
+        egui::ScrollArea::vertical()
+            .id_salt(("details", &self.state.selected_file))
+            .auto_shrink([false, false])
+            .show(ui, |ui| self.details_contents(ui));
+    }
+
+    fn details_contents(&mut self, ui: &mut egui::Ui) {
         let Some(row) = self.state.selected_row() else {
             ui.add_space(8.0);
             ui.weak("Select a file to see what it contains.");
@@ -296,7 +359,7 @@ impl App {
                     .id(egui::Id::new(("account label", id)))
                     .hint_text("A name for this account")
                     .desired_width(180.0);
-                if ui.add(edit).lost_focus() {
+                if named(ui.add(edit), "Account label").lost_focus() {
                     let cancelled = ui.input(|input| input.key_pressed(egui::Key::Escape));
                     self.state.finish_label_draft(cancelled);
                 }
@@ -327,20 +390,28 @@ impl App {
                 });
                 ui.add_space(6.0);
                 ui.strong(counted(summary.sections.len(), "section", "sections"));
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    egui::Grid::new("sections").striped(true).show(ui, |ui| {
-                        for section in &summary.sections {
-                            ui.monospace(&section.name);
-                            match section.entries {
-                                Some(count) => ui.label(counted(count, "entry", "entries")),
-                                None => ui.weak("single setting"),
-                            };
-                            ui.end_row();
-                        }
-                    });
+                egui::Grid::new("sections").striped(true).show(ui, |ui| {
+                    for section in &summary.sections {
+                        ui.monospace(&section.name);
+                        match section.entries {
+                            Some(count) => ui.label(counted(count, "entry", "entries")),
+                            None => ui.weak("single setting"),
+                        };
+                        ui.end_row();
+                    }
                 });
             }
         }
+    }
+}
+
+/// What a screen reader says for a row of the list.
+fn describe(state: &State, row: &Row) -> String {
+    let (kind, id) = (row.entry.kind, row.entry.id);
+    let kind_and_id = format!("{} {id}", kind_label(kind));
+    match name_cell(&state.names, kind, id) {
+        Some(name) => format!("{name}, {kind_and_id}"),
+        None => kind_and_id,
     }
 }
 

@@ -3,9 +3,10 @@
 
 use eframe::egui;
 
+use crate::list_keys::List;
 use crate::list_model::capitalise;
 use crate::list_model::{Sort, SortColumn};
-use crate::saving::{SaveError, Saving};
+use crate::saving::{SaveError, Saving, BACKED_UP_DETAIL};
 use crate::theme;
 
 /// What the user asked for on a screen's frame that the caller has to act on.
@@ -77,11 +78,8 @@ pub fn eve_closed_box(ui: &mut egui::Ui, confirmed: &mut bool) {
 /// What a screen that saves one file shows above its buttons: where the last
 /// save put the original, and the "EVE is closed" box when it is needed.
 pub fn save_messages<E: SaveError>(ui: &mut egui::Ui, saving: &mut Saving<E>) {
-    if let Some(backup) = &saving.saved_to {
-        ui.label(format!(
-            "Saved. The original was backed up in {}",
-            backup.display()
-        ));
+    if let Some(saved) = saving.saved_text() {
+        ui.label(saved).on_hover_text(BACKED_UP_DETAIL);
     }
     if saving.needs_eve_confirmation {
         eve_closed_box(ui, &mut saving.eve_closed_confirmed);
@@ -180,7 +178,11 @@ pub fn back_requested(ui: &egui::Ui) -> bool {
 /// next frame.
 pub fn remember_typing(ui: &egui::Ui) {
     let ctx = ui.ctx();
-    let typing = ctx.memory(|memory| memory.focused().is_some());
+    // A list of files holding the keyboard isn't typing: Esc leaves the
+    // screen as it does with nothing selected.
+    let typing = ctx
+        .memory(|memory| memory.focused())
+        .is_some_and(|id| !List::is_one(id));
     ctx.data_mut(|data| data.insert_temp(typing_id(), typing));
 }
 
@@ -258,18 +260,73 @@ pub fn typed_number<T>(
     (response, value)
 }
 
-/// A column header that sorts by its column when clicked. Returns whether
-/// it was clicked.
-pub fn sort_header(ui: &mut egui::Ui, title: &str, column: SortColumn, sort: Sort) -> bool {
+/// Tells screen readers what a control without a caption of its own is for.
+pub fn named(response: egui::Response, name: &str) -> egui::Response {
+    response
+        .ctx
+        .accesskit_node_builder(response.id, |node| node.set_label(name));
+    response
+}
+
+/// A tick box drawn as part of a list row. It takes neither clicks nor the
+/// keyboard itself: the row and the list do.
+pub fn row_tick(ui: &mut egui::Ui, ticked: bool, usable: bool, name: &str) {
+    let size = egui::Vec2::splat(ui.spacing().icon_width);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, usable, ticked, name)
+    });
+    let mut painter = ui.painter().clone();
+    if !usable {
+        painter.multiply_opacity(ui.visuals().disabled_alpha());
+    }
+    let visuals = &ui.visuals().widgets.inactive;
+    painter.rect(
+        rect,
+        visuals.corner_radius,
+        visuals.bg_fill,
+        visuals.bg_stroke,
+        egui::StrokeKind::Inside,
+    );
+    if ticked {
+        let mark = rect.shrink(rect.width() * 0.25);
+        painter.line(
+            vec![
+                egui::pos2(mark.left(), mark.center().y),
+                egui::pos2(mark.center().x, mark.bottom()),
+                egui::pos2(mark.right(), mark.top()),
+            ],
+            visuals.fg_stroke,
+        );
+    }
+}
+
+/// A column header that sorts by its column when clicked.
+pub fn sort_header(
+    ui: &mut egui::Ui,
+    title: &str,
+    column: SortColumn,
+    sort: Sort,
+) -> egui::Response {
     let arrow = match (sort.column == column, sort.descending) {
         (false, _) => "",
         (true, false) => " ⬆",
         (true, true) => " ⬇",
     };
     let label = egui::RichText::new(format!("{title}{arrow}")).strong();
-    ui.add(egui::Button::new(label).frame(false))
-        .on_hover_text("Sort by this column")
-        .clicked()
+    let header = ui
+        .add(egui::Button::new(label).frame(false))
+        .on_hover_text("Sort by this column");
+    if header.has_focus() {
+        // It has no frame of its own to show that the keyboard is on it.
+        ui.painter().rect_stroke(
+            header.rect,
+            2,
+            egui::Stroke::new(1.0, theme::ACCENT),
+            egui::StrokeKind::Inside,
+        );
+    }
+    header
 }
 
 /// Where the user is in a run of steps: the current one stands out.

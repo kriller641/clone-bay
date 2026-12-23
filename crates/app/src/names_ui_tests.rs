@@ -41,7 +41,7 @@ fn open(dir: &Path, names: &Arc<FakeNames>, names_file: Option<&Path>) -> Ui {
     };
     let mut ui = harness_with(dir, services);
     wait_until(&mut ui, |app| {
-        app.state.names_note().as_deref() != Some("Looking up character names…")
+        app.state.names_note().map(|note| note.text) != Some("Looking up character names…")
     });
     ui
 }
@@ -91,13 +91,23 @@ fn without_a_connection_the_list_still_works_and_says_why_names_are_missing() {
     let dir = profile();
     let offline = FakeNames::offline();
     let mut ui = open(dir.path(), &offline, None);
-    ui.get_by_label("Couldn't reach EVE's name service (offline)");
+    // In plain words; the technical reason is in the tooltip.
+    let reason = "Couldn't reach EVE's name service (offline)";
+    let at = ui
+        .get_by_label("Couldn't look up character names")
+        .rect()
+        .center();
+    assert!(!shows(&ui, reason));
+    ui.hover_at(at);
+    wait_until(&mut ui, |_| true);
+    ui.run_steps(60);
+    ui.get_by_label(reason);
     ui.get_by_label("101");
     assert!(!shows(&ui, "Ann Able"));
     // It tries again the next time the files are listed.
     click(&mut ui, "Rescan");
     wait_until(&mut ui, |app| {
-        app.state.names_note().as_deref() != Some("Looking up character names…")
+        app.state.names_note().map(|note| note.text) != Some("Looking up character names…")
     });
     assert_eq!(offline.request_count(), 2);
 }
@@ -294,7 +304,6 @@ fn the_copy_screens_show_names() {
     wait_until(&mut ui, |app| {
         app.state.copy().is_some_and(|flow| !flow.busy())
     });
-    click(&mut ui, "Show every file");
     ui.get_by_label("core_char_102.dat");
     ui.get_by_label("bob Baker");
 }
@@ -309,11 +318,13 @@ fn a_saved_names_file_that_cannot_be_read_is_reported_not_fatal() {
     let mut ui = open(dir.path(), &names, Some(data.path()));
     assert_eq!(ui.state().state.rows.len(), 4);
     wait_until(&mut ui, |app| {
-        app.state.names_note().as_deref() != Some("Looking up character names…")
+        app.state.names_note().map(|note| note.text) != Some("Looking up character names…")
     });
     ui.get_by_label("Ann Able");
     let note = ui.state().state.names_note().unwrap();
-    assert!(note.starts_with("Couldn't read the saved names"), "{note}");
+    assert_eq!(note.text, "Couldn't read the saved names");
+    // Why is in the tooltip.
+    assert!(note.detail.is_some());
 }
 
 #[test]

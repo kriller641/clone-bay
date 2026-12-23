@@ -154,8 +154,7 @@ fn the_whole_copy_flow_from_picking_to_result() {
     // Picking: the other accounts are offered, the damaged one can't be ticked.
     ui.get_by_label("Copy settings from account 1");
     ui.get_by_label(
-        "Choose what to copy and which files to copy it onto. Each file always keeps its own \
-         module rack layout, weapon groups and drone groups.",
+        "Each file always keeps its own module rack layout, weapon groups and drone groups.",
     );
     ui.get_by_label("0 files ticked");
     // The damaged account is marked. Why is in the marker's tooltip.
@@ -191,14 +190,11 @@ fn the_whole_copy_flow_from_picking_to_result() {
     assert_eq!(flow(&ui).progress(), (2, 2));
     ui.get_by_label("2 files will be overwritten.");
     ui.get_by_label("Nothing has been changed yet.");
-    // Nothing will be skipped, so no file is listed until they are asked for.
-    ui.get_by_label("No problems found: every file ticked will be copied onto.");
-    assert!(!shows(&ui, "core_user_2.dat") && !shows(&ui, "core_user_4.dat"));
-    assert!(!shows(
-        &ui,
-        "Only the files that will be skipped are listed."
-    ));
-    click(&mut ui, "Show every file");
+    ui.get_by_label(
+        "Each file is backed up before Clone Bay first changes it, in clone-bay-backups in the \
+         profile folder.",
+    );
+    // Every file that will be overwritten is named, without asking.
     ui.get_by_label("core_user_2.dat");
     ui.get_by_label("core_user_4.dat");
     ui.get_by_label("Copy, keeping its own module rack layout for 2 ships");
@@ -210,16 +206,17 @@ fn the_whole_copy_flow_from_picking_to_result() {
     copy_now(&mut ui);
     assert_eq!(flow(&ui).progress(), (2, 2));
     ui.get_by_label("Copied to 2 files.");
-    // "Show every file" is still ticked from the review.
+    // The review named every file; here they are only listed when asked for.
+    ui.get_by_label("Every file was copied onto.");
+    assert!(!shows(&ui, "core_user_2.dat"));
+    click(&mut ui, "Show every file");
     ui.get_by_label("core_user_2.dat");
-    ui.get_by_label("The originals were saved in:");
     ui.get_by_label(
-        dir.path()
-            .join("clone-bay-backups")
-            .join("T")
-            .display()
-            .to_string()
-            .as_str(),
+        format!(
+            "Backed up in {}, as they were before Clone Bay first changed them.",
+            dir.path().join("clone-bay-backups").join("T").display()
+        )
+        .as_str(),
     );
     assert_eq!(ui.get_all_by_label("Copied").count(), 2);
     assert_eq!(contents(dir.path(), "core_user_2.dat"), (1, 2));
@@ -619,7 +616,6 @@ fn only_the_ticked_groups_are_copied() {
     check_files(&mut ui);
     ui.get_by_label("1 file will be overwritten.");
     ui.get_by_label("Copying: keyboard shortcuts.");
-    click(&mut ui, "Show every file");
     ui.get_by_label("Copy the chosen settings");
 
     copy_now(&mut ui);
@@ -847,21 +843,12 @@ fn a_file_that_already_has_the_chosen_settings_is_skipped() {
     click(&mut ui, "Keyboard shortcuts");
     check_files(&mut ui);
     ui.get_by_label("1 file will be overwritten, 1 skipped.");
-    // The skipped file is listed without asking; the other one is not.
-    ui.get_by_label("Skipped: it already has these settings");
-    ui.get_by_label("Only the files that will be skipped are listed.");
-    ui.get_by_label("core_user_3.dat");
-    assert!(!shows(&ui, "core_user_2.dat"));
-    assert!(!shows(&ui, "Copy the chosen settings"));
-    assert!(!flow(&ui).show_every_file);
-    click(&mut ui, "Show every file");
-    ui.get_by_label("core_user_2.dat");
+    // The file that will be overwritten comes first, then the skipped one
+    // with the reason.
     ui.get_by_label("Copy the chosen settings");
     ui.get_by_label("Skipped: it already has these settings");
-    assert!(!shows(
-        &ui,
-        "Only the files that will be skipped are listed."
-    ));
+    let top = |label: &str| ui.get_by_label(label).rect().top();
+    assert!(top("core_user_2.dat") < top("core_user_3.dat"));
     copy_now(&mut ui);
     assert_eq!(
         fs::read(dir.path().join("core_user_3.dat")).unwrap(),
@@ -928,11 +915,26 @@ fn chosen_chat_channels_are_added_to_a_character() {
     let mut ui = copy_screen(dir.path(), EveStatus::NotRunning);
     click(&mut ui, "2");
     click(&mut ui, "Only what I tick");
+    // What is said about chat channels follows the ticks.
+    let kept = "Each file always keeps its own auto-repeat and auto-reload settings and chat \
+                channels.";
+    let kept_by_everything = "Each file always keeps its own auto-repeat and auto-reload settings \
+                              and chat channels. To add chat channels, choose \"Only what I \
+                              tick\".";
+    let added = "Each file always keeps its own auto-repeat and auto-reload settings. The chat \
+                 channels you tick are added to those it has; none are removed.";
+    assert!(shows(&ui, added) && !shows(&ui, kept));
+    click(&mut ui, "Everything");
+    assert!(shows(&ui, kept_by_everything) && !shows(&ui, added));
+    // Nothing on the screen says the chat channels are copied along.
+    assert_eq!(ui.query_all_by_label_contains("chat channels").count(), 1);
+    click(&mut ui, "Only what I tick");
     // Chat starts ticked, with its channels listed. The list is only open
     // while chat is ticked, and never offers the source's own corp or local.
     ui.get_by_label("Traders");
     untick_all(&mut ui);
     assert!(!shows(&ui, "Traders"));
+    assert!(shows(&ui, kept) && !shows(&ui, added));
     click(&mut ui, "Chat channels");
     ui.get_by_label("Traders");
     ui.get_by_label("Scouts");
@@ -947,6 +949,8 @@ fn chosen_chat_channels_are_added_to_a_character() {
     tick_all(&mut ui, false);
     assert_eq!(flow(&ui).scope.summary(), "");
     assert!(!flow(&ui).can_check());
+    settle(&mut ui);
+    assert!(shows(&ui, kept) && !shows(&ui, added));
     tick_all(&mut ui, true);
     settle(&mut ui);
     // Every channel starts ticked; leave one out.
@@ -954,7 +958,6 @@ fn chosen_chat_channels_are_added_to_a_character() {
 
     check_files(&mut ui);
     ui.get_by_label("Copying: 2 chat channels.");
-    click(&mut ui, "Show every file");
     ui.get_by_label("Copy the chosen settings, adding 1 chat channel");
     copy_now(&mut ui);
     // Its own channels first and untouched, then the one it lacked.
@@ -1516,4 +1519,110 @@ fn a_backup_folder_that_cannot_be_opened_says_why() {
     let mut ui = copied_with(dir.path(), services);
     click(&mut ui, "Open the backup folder");
     ui.get_by_label("Couldn't open the folder: the folder X isn't there any more.");
+}
+
+#[test]
+fn choosing_says_what_this_kind_of_file_holds_and_what_the_other_holds() {
+    let dir = profile();
+    fs::copy(
+        dir.path().join("core_char_9.dat"),
+        dir.path().join("core_char_8.dat"),
+    )
+    .unwrap();
+    let mut ui = copy_screen(dir.path(), EveStatus::NotRunning);
+    ui.get_by_label(
+        "An account file holds the overview, shortcuts, probe formations, sound, graphics and \
+         market settings. The window layout, Neocom, info and dock panels, and orbit distances \
+         are in a character file: to copy those too, copy a character as well.",
+    );
+    click(&mut ui, "Cancel");
+    click(&mut ui, "9");
+    click(&mut ui, "Copy to other files");
+    ui.get_by_label(
+        "A character file holds the window layout, Neocom, info and dock panels, and orbit \
+         distances. The overview, shortcuts, probe formations, sound, graphics and \
+         market settings are in an account file: to copy those too, copy an account as well.",
+    );
+}
+
+#[test]
+fn after_a_copy_the_other_kind_of_file_is_offered_without_picking_one() {
+    use crate::list_model::KindFilter;
+    let dir = profile();
+    // A second character that differs, so there is something to copy.
+    let other = Value::Dict(vec![(b("windows"), Value::Dict(vec![]))]);
+    fs::write(
+        dir.path().join("core_char_8.dat"),
+        encode(&other, false).unwrap(),
+    )
+    .unwrap();
+    let mut ui = copied_with(dir.path(), services(EveStatus::NotRunning));
+    // Something typed in the search box must not hide the files offered.
+    ui.state_mut().state.search = "1".to_owned();
+    click(&mut ui, "Copy a character too");
+    let state = &ui.state().state;
+    assert!(matches!(state.screen, crate::state::Screen::Files));
+    assert_eq!(state.filter, KindFilter::Characters);
+    assert_eq!(state.search, "");
+    // The user chooses the file: none is picked for them.
+    assert_eq!(state.selected_file, None);
+    assert!(shows(&ui, "8") && shows(&ui, "9") && !shows(&ui, "2"));
+
+    // And the other way round.
+    click(&mut ui, "8");
+    click(&mut ui, "Copy to other files");
+    click(&mut ui, "9");
+    check_files(&mut ui);
+    assert!(!shows(&ui, "Copy an account too"), "nothing is copied yet");
+    copy_now(&mut ui);
+    click(&mut ui, "Copy an account too");
+    assert_eq!(ui.state().state.filter, KindFilter::Accounts);
+    assert!(shows(&ui, "1") && !shows(&ui, "8"));
+
+    // Leaving the ordinary way changes neither the filter nor the search.
+    click(&mut ui, "1");
+    click(&mut ui, "Copy to other files");
+    click(&mut ui, "Cancel");
+    assert_eq!(ui.state().state.filter, KindFilter::Accounts);
+    assert!(ui.state().state.selected_file.is_some());
+}
+
+#[test]
+fn the_other_kind_is_not_offered_when_there_is_none_or_nothing_was_copied() {
+    // Only accounts here.
+    let dir = seven_accounts();
+    let ui = copied_with(dir.path(), services(EveStatus::NotRunning));
+    ui.get_by_label("Copied to 5 files.");
+    assert!(!shows(&ui, "Copy a character too"));
+
+    // A copy that wrote nothing.
+    let dir = profile();
+    let mut ui = copy_screen(dir.path(), EveStatus::NotRunning);
+    click(&mut ui, "2");
+    check_files(&mut ui);
+    fs::write(dir.path().join("core_user_2.dat"), b"changed").unwrap();
+    copy_now(&mut ui);
+    assert!(stage_is(&ui, |stage| matches!(stage, Stage::Done(_))));
+    assert!(!shows(&ui, "Copy a character too"));
+}
+
+#[test]
+fn the_review_names_the_files_with_the_skipped_ones_last() {
+    let dir = profile();
+    let mut ui = copy_screen(dir.path(), EveStatus::NotRunning);
+    click(&mut ui, "Tick all shown");
+    // The first in the plan is the one that will be skipped.
+    let first = flow(&ui)
+        .candidates
+        .iter()
+        .find(|candidate| candidate.ticked)
+        .map(|candidate| (candidate.entry.id, candidate.entry.path.clone()))
+        .unwrap();
+    let second = if first.0 == 2 { 4 } else { 2 };
+    fs::write(&first.1, b"damaged").unwrap();
+    check_files(&mut ui);
+    let top = |label: String| ui.get_by_label(&label).rect().top();
+    // Files with no name go by their kind and ID.
+    assert!(top(format!("Account {second}")) < top(format!("Account {}", first.0)));
+    assert!(!shows(&ui, "Show every file"));
 }
