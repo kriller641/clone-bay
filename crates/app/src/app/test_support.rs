@@ -31,9 +31,15 @@ pub fn harness_with(root: &Path, services: Services) -> Ui {
         .with_size(egui::Vec2::from(crate::app::DEFAULT_WINDOW_SIZE))
         .build_ui_state(|ui, app: &mut App| app.draw(ui), app);
     crate::theme::apply(&harness.ctx);
-    let pending = |row: &Row| row.status == Status::Pending;
-    wait_until(&mut harness, |app| !app.state.rows.iter().any(pending));
+    wait_for_files(&mut harness);
     harness
+}
+
+/// Keeps drawing until every listed file has been read. They are read again
+/// after a save, copy or restore, and can't be opened until then.
+pub fn wait_for_files(harness: &mut Ui) {
+    let pending = |row: &Row| row.status == Status::Pending;
+    wait_until(harness, |app| !app.state.rows.iter().any(pending));
 }
 
 /// Keeps drawing until `ready`, for work that finishes on another thread.

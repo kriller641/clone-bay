@@ -15,7 +15,7 @@ use egui_kittest::kittest::{NodeT, Queryable};
 
 use crate::app::test_support::{
     click, closing, harness_with, press_esc, press_mouse_back, press_window_close, settle, shows,
-    wait_until, Ui,
+    wait_for_files, wait_until, Ui,
 };
 use crate::edit_flow::EditFlow;
 use crate::services::test_support::{EveGate, FakeNames};
@@ -1903,6 +1903,7 @@ fn each_file_opens_at_the_top_and_stays_put_while_it_is_edited_and_saved() {
         ui.get_by_label(heading).rect().top()
     };
     let open = |ui: &mut Ui, id: &str| {
+        wait_for_files(ui);
         click(ui, id);
         click(ui, "Edit settings");
         settle(ui);
