@@ -465,6 +465,37 @@ fn files_to_copy_onto_are_ticked_from_the_keyboard() {
 }
 
 #[test]
+fn clicking_a_file_to_copy_onto_lets_the_arrow_keys_carry_on_from_it() {
+    let (_dir, mut ui) = app();
+    click(&mut ui, "101");
+    click(&mut ui, "Copy onto other files");
+    click(&mut ui, "ID");
+    click(&mut ui, "105");
+    press(&mut ui, Key::ArrowDown);
+    assert!(outlined(&ui, 106));
+    press(&mut ui, Key::Space);
+    assert_eq!(ticked(&ui), [105, 106]);
+}
+
+#[test]
+fn page_down_moves_by_the_rows_that_fit() {
+    let (_dir, mut ui) = app();
+    focus(&mut ui, List::Files);
+    for height in [400.0, 500.0, 700.0] {
+        ui.set_size(egui::vec2(1000.0, height));
+        settle(&mut ui);
+        press(&mut ui, Key::Home);
+        let top = |ui: &Ui, id: u64| ui.get_by_label(&id.to_string()).rect().top();
+        let row = top(&ui, 102) - top(&ui, 101);
+        let rows = ui.get_by_label(List::Files.name()).rect().height();
+        // The last row has no space under it to make room for.
+        let fit = (rows / row).floor() as u64;
+        press(&mut ui, Key::PageDown);
+        assert_eq!(selected(&ui), Some(101 + fit), "{rows} high, {row} a row");
+    }
+}
+
+#[test]
 fn a_row_searched_away_cannot_be_ticked_from_the_keyboard() {
     let (_dir, mut ui) = app();
     click(&mut ui, "101");

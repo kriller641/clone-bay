@@ -364,6 +364,36 @@ fn the_eve_closed_tick_is_cleared_when_the_copy_it_was_given_for_is_refused() {
 }
 
 #[test]
+fn every_review_opens_at_the_top() {
+    let dir = tempfile::tempdir().unwrap();
+    for id in 1..=30_i64 {
+        let bytes = encode(&account(id, &[id]), false).unwrap();
+        fs::write(dir.path().join(format!("core_user_{id}.dat")), bytes).unwrap();
+    }
+    let mut ui = copy_screen(dir.path(), EveStatus::NotRunning);
+    ui.set_size(egui::vec2(720.0, 360.0));
+    settle(&mut ui);
+    click(&mut ui, "Tick all shown");
+    let first_line = |ui: &Ui| ui.get_by_label("Copying: everything.").rect().top();
+    check_files(&mut ui);
+    let top = first_line(&ui);
+    for review in ["second", "third"] {
+        ui.hover_at(egui::pos2(360.0, 200.0));
+        ui.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -300.0),
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::NONE,
+        });
+        ui.run_steps(20);
+        assert!(first_line(&ui) < top - 100.0, "before the {review}");
+        click(&mut ui, "Back");
+        check_files(&mut ui);
+        assert_eq!(first_line(&ui), top, "the {review}");
+    }
+}
+
+#[test]
 fn back_and_cancel_change_nothing() {
     let dir = profile();
     let before = fs::read(dir.path().join("core_user_2.dat")).unwrap();
@@ -1013,6 +1043,12 @@ fn a_character_with_no_player_channels_cannot_have_chat_ticked() {
     let mut ui = copy_screen(dir.path(), EveStatus::NotRunning);
     click(&mut ui, "Only what I tick");
     ui.get_by_label("This character has no player channels to copy.");
+    // Nor is ticking them suggested when everything is copied.
+    click(&mut ui, "Everything");
+    ui.get_by_label(
+        "Each file always keeps its own auto-repeat and auto-reload settings and chat channels.",
+    );
+    click(&mut ui, "Only what I tick");
     assert!(ui
         .get_by_label("Chat channels")
         .accesskit_node()
@@ -1589,6 +1625,10 @@ fn after_a_copy_the_other_kind_of_file_is_offered_without_picking_one() {
     let mut ui = copied_with(dir.path(), services(EveStatus::NotRunning));
     // Something typed in the search box must not hide the files offered.
     ui.state_mut().state.search = "1".to_owned();
+    ui.get_by_label(
+        "The window layout, Neocom, info and dock panels, and orbit distances are in a character \
+         file. Clone Bay can't tell which account a character belongs to, so you choose the files.",
+    );
     click(&mut ui, "Copy a character too");
     let state = &ui.state().state;
     assert!(matches!(state.screen, crate::state::Screen::Files));
@@ -1605,6 +1645,11 @@ fn after_a_copy_the_other_kind_of_file_is_offered_without_picking_one() {
     check_files(&mut ui);
     assert!(!shows(&ui, "Copy an account too"), "nothing is copied yet");
     copy_now(&mut ui);
+    ui.get_by_label(
+        "The overview, shortcuts, probe formations, sound, graphics and market settings are in an \
+         account file. Clone Bay can't tell which account a character belongs to, so you choose \
+         the files.",
+    );
     click(&mut ui, "Copy an account too");
     assert_eq!(ui.state().state.filter, KindFilter::Accounts);
     assert!(shows(&ui, "1") && !shows(&ui, "8"));

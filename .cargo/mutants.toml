@@ -50,6 +50,9 @@ exclude_re = ["delete ! in show_folder"]
 # - crates/core/src/install.rs, `run_check`, and crates/core/src/platform.rs,
 #   `claim_single_window_waiting`: `<` and `<=` against a deadline differ
 #   only at the same instant. (2)
+# - crates/app/src/saving.rs, `SaveError::nothing_to_do`: the answer the edit,
+#   formation and tab screens get by default. Only the restore screen reads
+#   it, and that has its own. (1)
 # - crates/core/src/edit.rs, `filter_parts`: the guard on the name. Every
 #   caller has already been through `filters`, which refuses the same thing.
 # - crates/core/src/edit.rs, `resolve`: the match arm refusing a preset or

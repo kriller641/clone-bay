@@ -173,6 +173,12 @@ impl RestoreFlow {
         });
     }
 
+    /// Whether it is looking at the file again.
+    #[cfg(test)]
+    pub fn rechecking(&self) -> bool {
+        self.checking.is_some()
+    }
+
     /// Shows what the file holds now, keeping the backup that is picked.
     fn apply(&mut self, changed: Changed) {
         let picked = self

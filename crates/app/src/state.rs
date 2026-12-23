@@ -1072,11 +1072,14 @@ pub mod test_support {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::sync::Mutex;
     use std::thread;
     use std::time::{Duration, Instant};
 
+    use clone_bay_core::platform::EveStatus;
+
     use super::names::{LOOKING_UP, NAMES_LOST, TYPES_LOST};
-    use super::test_support::{eve_root, state, SMALL_SETTINGS};
+    use super::test_support::{eve_root, quiet, state, SMALL_SETTINGS};
     use super::*;
 
     #[test]
@@ -1117,6 +1120,101 @@ mod tests {
         assert!(!state.can_restore_selected());
         settle(&mut state);
         assert!(state.can_restore_selected());
+    }
+
+    /// A state with the restore screen open on account 11, and what looking
+    /// for EVE says.
+    fn restoring(root: &std::path::Path) -> (State, Arc<Mutex<EveStatus>>) {
+        let eve = Arc::new(Mutex::new(EveStatus::NotRunning));
+        let says = Arc::clone(&eve);
+        let services = Services {
+            eve_hint: Some(crate::services::EveHint {
+                status: Arc::new(move || *says.lock().unwrap()),
+                every: Duration::from_millis(5),
+                every_in_background: Duration::from_millis(5),
+            }),
+            ..Services::for_tests()
+        };
+        let mut state = State::with_services(Some(root.to_path_buf()), quiet(), services.clone());
+        let account = state.rows.iter().find(|row| row.entry.id == 11).unwrap();
+        let flow = RestoreFlow::new(&account.entry, None, services, quiet());
+        state.show_screen(Screen::Restore(flow));
+        (state, eve)
+    }
+
+    /// Whether the restore screen was told to look at its file again. Waits
+    /// for that look to finish, so the next question starts afresh.
+    fn rechecked(state: &mut State) -> bool {
+        let Screen::Restore(flow) = &mut state.screen else {
+            panic!("the restore screen should be open");
+        };
+        let told = flow.rechecking();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while flow.rechecking() {
+            assert!(Instant::now() < deadline, "timed out waiting for the look");
+            thread::sleep(Duration::from_millis(1));
+            flow.poll();
+        }
+        told
+    }
+
+    #[test]
+    fn only_coming_back_to_the_window_looks_at_the_file_again() {
+        use Attention::{Background, Focused, Minimised};
+        let root = eve_root();
+        let (mut state, _eve) = restoring(root.path());
+        // Each is reported on every frame, so the same one comes repeatedly.
+        for (attention, looks) in [
+            (Focused, false),
+            (Background, false),
+            (Background, false),
+            (Focused, true),
+            (Focused, false),
+            (Minimised, false),
+            (Minimised, false),
+            (Background, false),
+            (Minimised, false),
+            (Focused, true),
+        ] {
+            let before = state.attention;
+            state.set_attention(attention);
+            assert_eq!(
+                rechecked(&mut state),
+                looks,
+                "from {before:?} to {attention:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_eve_closing_looks_at_the_file_again() {
+        let root = eve_root();
+        let (mut state, eve) = restoring(root.path());
+        let eve_is = |state: &State, status: EveStatus| {
+            *eve.lock().unwrap() = status;
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while state.eve_seems_to_run() != (status == EveStatus::Running) {
+                assert!(
+                    Instant::now() < deadline,
+                    "timed out waiting for {status:?}"
+                );
+                thread::sleep(Duration::from_millis(1));
+            }
+        };
+        for (status, looks) in [
+            (EveStatus::NotRunning, false),
+            (EveStatus::Running, false),
+            (EveStatus::NotRunning, true),
+            (EveStatus::Running, false),
+            (EveStatus::NotRunning, true),
+        ] {
+            eve_is(&state, status);
+            state.notice_eve_closing();
+            assert_eq!(rechecked(&mut state), looks, "{status:?}");
+            // On the next frame nothing is new.
+            state.notice_eve_closing();
+            assert!(!rechecked(&mut state), "{status:?} again");
+        }
     }
 
     fn offered(state: &State) -> Vec<(&'static str, bool)> {

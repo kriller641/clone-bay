@@ -1583,6 +1583,31 @@ fn save_and_leave_stays_with_the_changes_when_the_save_is_refused() {
 }
 
 #[test]
+fn save_and_leave_stays_when_refused_even_with_nothing_left_to_save() {
+    let dir = profile();
+    let file = dir.path().join("core_user_1.dat");
+    let gate = EveGate::default();
+    let held = Services {
+        eve_status: gate.eve_status(),
+        ..services(EveStatus::NotRunning)
+    };
+    let mut ui = asked_to_leave(dir.path(), held);
+    click(&mut ui, "Save and leave");
+    assert!(flow(&ui).busy());
+    // While the save runs the change is put back by hand, and the file
+    // turns into another, which refuses the save.
+    click(&mut ui, "Camera shake");
+    assert!(!flow(&ui).is_dirty());
+    fs::write(&file, encode(&character(), false).unwrap()).unwrap();
+    gate.open();
+    wait_until(&mut ui, |app| {
+        app.state.edit().is_none_or(|flow| flow.problem.is_some())
+    });
+    // The user has to see why.
+    assert!(flow(&ui).problem.is_some() && !flow(&ui).is_dirty());
+}
+
+#[test]
 fn a_save_after_a_refused_save_and_leave_stays_on_the_screen() {
     let dir = profile();
     let running = Arc::new(std::sync::atomic::AtomicBool::new(true));
@@ -2081,6 +2106,10 @@ fn a_number_typed_as_shown_is_held_to_its_range() {
     for refused in ["100.1", "-1", "", "x", "1e1"] {
         assert_eq!(level(refused, None), None, "{refused}");
     }
+    // A range needn't start at 0.
+    let half = |text: &str| parse_shown(text, Percent, (0.5, 1.0), None);
+    assert_eq!(half("50"), Some(0.5));
+    assert_eq!(half("49.9"), None);
     // Only what the box showed stands for the value in the file.
     assert_eq!(level("17.2", Some(0.171667)), Some(0.171667));
     assert_eq!(level("17.1", Some(0.171667)), Some(17.1 / 100.0));
