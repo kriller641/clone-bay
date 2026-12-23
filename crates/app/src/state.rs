@@ -6,18 +6,21 @@ use std::sync::Arc;
 
 use clone_bay_core::about_seen;
 use clone_bay_core::discovery::{
-    default_profile_index, list_settings_files, locate_profiles, FileKind, Profile,
+    default_profile_index, list_settings_files, locate_profiles, DiscoveryError, FileKind, Profile,
 };
+use clone_bay_core::inspect::InspectError;
 use clone_bay_core::names::{Lookup, NameBook};
 
 use crate::about_flow::AboutFlow;
 use crate::copy_flow::{CopyFlow, Stage};
 use crate::edit_flow::EditFlow;
+use crate::eve_watch::{Attention, EveWatch};
 use crate::formation_flow::FormationFlow;
 use crate::list_keys::{self, Step};
 use crate::list_model::capitalise;
 use crate::list_model::{
-    display_name, mains_first, tabs_button_label, visible_rows, KindFilter, Row, Sort, Status,
+    display_name, is_damaged, mains_first, tabs_button_label, visible_rows, KindFilter, Row, Sort,
+    Status,
 };
 use crate::loader::Loader;
 use crate::restore_flow::RestoreFlow;
@@ -86,13 +89,40 @@ pub struct FileChoice {
     pub primary: bool,
 }
 
+/// Something in the way, for the user to read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Problem {
+    pub text: String,
+    /// The technical reason, shown when the pointer rests on the text.
+    pub detail: Option<String>,
+}
+
+impl Problem {
+    /// No settings were found, for the reason in `detail`.
+    fn no_settings(detail: &str) -> Self {
+        Self {
+            text: NO_SETTINGS.to_owned(),
+            detail: Some(capitalise(detail)),
+        }
+    }
+}
+
+impl From<String> for Problem {
+    fn from(text: String) -> Self {
+        Self { text, detail: None }
+    }
+}
+
+/// Shown, above a box to type the folder in, when there is no EVE folder.
+const NO_SETTINGS: &str = "No EVE settings found. Start EVE once, or choose the folder yourself.";
+
 pub struct State {
     /// The folder the user typed, shown when nothing was found automatically.
     pub folder_input: String,
     pub profiles: Vec<Profile>,
     pub selected_profile: Option<usize>,
     /// A message for the user when a folder couldn't be used.
-    pub problem: Option<String>,
+    pub problem: Option<Problem>,
     pub rows: Vec<Row>,
     pub filter: KindFilter,
     pub search: String,
@@ -112,6 +142,9 @@ pub struct State {
     /// changes not saved: waiting for them to say whether to lose the
     /// changes or stay.
     pub leave_prompt: Option<Leaving>,
+    /// The user chose to save first and then leave: what to do once the save
+    /// has worked. If it doesn't, they stay.
+    leave_once_saved: Option<Leaving>,
     /// Why the window wasn't closed: work on the files was still under way.
     pub busy_notice: Option<String>,
     /// The user chose to close the window; `app` closes it.
@@ -131,6 +164,12 @@ pub struct State {
     /// The account label being typed, kept as typed so spaces aren't
     /// trimmed away mid-word.
     label_draft: Option<(u64, String)>,
+    /// Looks whether EVE is running, for the notice about it.
+    eve_watch: Option<EveWatch>,
+    /// Whether it was running when last asked, to notice it closing.
+    eve_ran: bool,
+    /// How much attention the window had on the last frame.
+    attention: Attention,
     batch: u64,
     loader: Loader,
     services: Services,
@@ -172,6 +211,7 @@ impl State {
             screen: Screen::Files,
             screens_opened: 0,
             leave_prompt: None,
+            leave_once_saved: None,
             busy_notice: None,
             close_window: false,
             types_task: None,
@@ -191,6 +231,12 @@ impl State {
             mains_on_top: true,
             main_prompt: None,
             selected_file: None,
+            eve_watch: services
+                .eve_hint
+                .clone()
+                .map(|hint| EveWatch::start(hint, Arc::clone(&wake))),
+            eve_ran: false,
+            attention: Attention::Focused,
             batch: 0,
             loader: Loader::new(),
             services,
@@ -199,11 +245,9 @@ impl State {
         match folder {
             Some(folder) => state.open_folder(&folder),
             None => {
-                state.problem = Some(
-                    "Couldn't find where EVE keeps its settings on this PC. \
-                     Enter the folder below."
-                        .to_owned(),
-                );
+                state.problem = Some(Problem::no_settings(
+                    "couldn't find where EVE keeps its settings on this PC.",
+                ));
             }
         }
         state.show_about_the_first_time();
@@ -295,10 +339,10 @@ impl State {
         self.show_files(Vec::new());
         match locate_profiles(folder) {
             Ok(profiles) if profiles.is_empty() => {
-                self.problem = Some(format!(
-                    "No EVE settings were found in {}.",
+                self.problem = Some(Problem::no_settings(&format!(
+                    "there are no EVE settings in {}.",
                     folder.display()
-                ));
+                )));
             }
             Ok(profiles) => {
                 self.problem = None;
@@ -307,7 +351,13 @@ impl State {
                     self.select_profile(index);
                 }
             }
-            Err(error) => self.problem = Some(capitalise(&error.to_string())),
+            // Says what to do, so it is shown as it is.
+            Err(error @ DiscoveryError::BackupFolder) => {
+                self.problem = Some(capitalise(&error.to_string()).into());
+            }
+            Err(error @ DiscoveryError::ReadFolder { .. }) => {
+                self.problem = Some(Problem::no_settings(&format!("{error}.")));
+            }
         }
     }
 
@@ -331,7 +381,7 @@ impl State {
                 );
             }
             Err(error) => {
-                self.problem = Some(capitalise(&error.to_string()));
+                self.problem = Some(capitalise(&error.to_string()).into());
                 self.show_files(Vec::new());
             }
         }
@@ -346,7 +396,7 @@ impl State {
             return;
         };
         if let Err(error) = (self.services.show_folder)(&profile.path) {
-            self.problem = Some(capitalise(&format!("couldn't open the folder: {error}.")));
+            self.problem = Some(capitalise(&format!("couldn't open the folder: {error}.")).into());
         }
     }
 
@@ -359,7 +409,8 @@ impl State {
 
     /// Shows `rows` and checks the files that need it. A file listed before
     /// with the same size and time of last change keeps the status it had,
-    /// so a rescan only reads what is new or has changed.
+    /// so a rescan only reads what is new or has changed. One that couldn't
+    /// be read is tried again: that may have been for a moment only.
     fn show_files(&mut self, mut rows: Vec<Row>) {
         // Keep the selection across a rescan when the file is still there.
         if let Some(selected) = &self.selected_file {
@@ -371,7 +422,7 @@ impl State {
             if let Some(known) = self
                 .rows
                 .iter()
-                .find(|old| old.entry == row.entry && old.status != Status::Pending)
+                .find(|old| old.entry == row.entry && !to_read_again(&old.status))
             {
                 row.status = known.status.clone();
             }
@@ -404,6 +455,7 @@ impl State {
                 &row.entry,
                 &self.rows,
                 &self.names,
+                self.looking_up_names(),
                 self.services.clone(),
                 Arc::clone(&self.wake),
             );
@@ -504,11 +556,14 @@ impl State {
             return Vec::new();
         };
         let kind = row.entry.kind;
+        // A damaged file has one way forward: putting a backup back.
+        let damaged = is_damaged(&row.status);
         let why_not = match row.status {
             Status::Pending => "Still checking this file.",
-            Status::Unreadable(_) => {
+            Status::Unreadable(_) if damaged => {
                 "This file can't be used. Restoring it from a backup may help."
             }
+            Status::Unreadable(_) => "This file can't be used.",
             Status::Readable(_) => "",
         };
         let usable = self.can_copy_selected();
@@ -518,7 +573,11 @@ impl State {
             hover,
             enabled,
             why_not: if enabled { "" } else { why_not },
-            primary: action == RowAction::Copy,
+            primary: match action {
+                RowAction::Copy => !damaged,
+                RowAction::Restore => damaged,
+                _ => false,
+            },
         };
         let mut choices = vec![
             choice(
@@ -636,6 +695,87 @@ impl State {
         }
     }
 
+    /// The user chose to save the changes and then leave. They only leave if
+    /// the save works; otherwise the screen stays, with the changes still on
+    /// it and why they weren't saved.
+    pub fn save_and_leave(&mut self) {
+        let Some(leaving) = self.leave_prompt.take() else {
+            return;
+        };
+        match &mut self.screen {
+            Screen::Edit(flow) => flow.save(),
+            Screen::Formations(flow) => flow.save(),
+            Screen::Tabs(flow) => flow.save(),
+            Screen::Files | Screen::Copy(_) | Screen::Restore(_) | Screen::About(_) => {}
+        }
+        // A save that couldn't start (a formation that isn't valid, or EVE
+        // still to be vouched for) has its reason on the screen already.
+        self.leave_once_saved = self.screen_busy().then_some(leaving);
+    }
+
+    /// Leaves, as the user chose to, once the save they are waiting for has
+    /// worked.
+    fn finish_save_and_leave(&mut self) {
+        if self.screen_busy() {
+            return;
+        }
+        let Some(leaving) = self.leave_once_saved.take() else {
+            return;
+        };
+        let saved = match &self.screen {
+            Screen::Edit(flow) => flow.saving.saved_to.is_some(),
+            Screen::Formations(flow) => flow.saving.saved_to.is_some(),
+            Screen::Tabs(flow) => flow.saving.saved_to.is_some(),
+            Screen::Files | Screen::Copy(_) | Screen::Restore(_) | Screen::About(_) => false,
+        };
+        if !saved || self.screen_unsaved() {
+            return;
+        }
+        // Nothing is being waited for any more.
+        self.busy_notice = None;
+        match leaving {
+            Leaving::Screen => self.close_screen(),
+            Leaving::Window => self.close_window = true,
+        }
+    }
+
+    /// Whether to say that EVE is running. Only a hint: each copy, save and
+    /// restore checks for itself.
+    pub fn eve_seems_to_run(&self) -> bool {
+        self.eve_watch.as_ref().is_some_and(EveWatch::running)
+    }
+
+    /// Notes how much attention the window has. When the user comes back to
+    /// it, what they did elsewhere may have changed the file on the screen.
+    pub fn set_attention(&mut self, attention: Attention) {
+        if let Some(watch) = &self.eve_watch {
+            watch.set_attention(attention);
+        }
+        let back = attention == Attention::Focused && self.attention != Attention::Focused;
+        self.attention = attention;
+        if back {
+            self.recheck_file();
+        }
+    }
+
+    /// EVE writes its settings as it closes, so once it has the file on the
+    /// screen may have changed.
+    fn notice_eve_closing(&mut self) {
+        let runs = self.eve_seems_to_run();
+        if self.eve_ran && !runs {
+            self.recheck_file();
+        }
+        self.eve_ran = runs;
+    }
+
+    /// Has the restore screen look whether its file changed. The other
+    /// screens compare the file only when they write.
+    fn recheck_file(&mut self) {
+        if let Screen::Restore(flow) = &mut self.screen {
+            flow.recheck();
+        }
+    }
+
     /// The user chose to leave and lose the changes not saved.
     pub fn confirm_leave(&mut self) {
         match self.leave_prompt.take() {
@@ -749,7 +889,7 @@ impl State {
             self.rescan();
         }
         if let Some(problem) = choice_problem {
-            self.problem = Some(format!("{}.", capitalise(&problem)));
+            self.problem = Some(format!("{}.", capitalise(&problem)).into());
         }
     }
 
@@ -840,6 +980,7 @@ impl State {
         if ready && matches!(self.screen, Screen::Files) {
             self.restart_for_update();
         }
+        self.notice_eve_closing();
         match &mut self.screen {
             Screen::Files | Screen::About(_) => {}
             Screen::Copy(flow) => flow.poll(),
@@ -848,6 +989,7 @@ impl State {
             Screen::Tabs(flow) => flow.poll(),
             Screen::Restore(flow) => flow.poll(),
         }
+        self.finish_save_and_leave();
         self.receive_names();
         self.receive_types();
         for inspected in self.loader.drain(self.batch) {
@@ -864,6 +1006,15 @@ impl State {
         let selected = self.selected_file.as_ref()?;
         self.rows.iter().find(|row| &row.entry.path == selected)
     }
+}
+
+/// Whether a rescan has to read a file with this status even though its size
+/// and time are what they were.
+fn to_read_again(status: &Status) -> bool {
+    matches!(
+        status,
+        Status::Pending | Status::Unreadable(InspectError::Read(_))
+    )
 }
 
 /// A sample settings folder for tests in this crate.
@@ -993,13 +1144,12 @@ mod tests {
                 ("Restore from a backup", true),
             ]
         );
-        let primary: Vec<_> = state
-            .file_choices()
-            .iter()
-            .filter(|choice| choice.primary)
-            .map(|choice| choice.action)
-            .collect();
-        assert_eq!(primary, [RowAction::Copy]);
+        let primary = |state: &State| -> Vec<RowAction> {
+            let choices = state.file_choices();
+            let primary = choices.iter().filter(|choice| choice.primary);
+            primary.map(|choice| choice.action).collect()
+        };
+        assert_eq!(primary(&state), [RowAction::Copy]);
         assert!(state
             .file_choices()
             .iter()
@@ -1023,6 +1173,17 @@ mod tests {
             .collect();
         let cant = "This file can't be used. Restoring it from a backup may help.";
         assert_eq!(reasons, [cant, cant, cant, ""]);
+        assert_eq!(primary(&state), [RowAction::Restore]);
+
+        // Files that a backup can't be put back onto don't point there.
+        for error in [
+            InspectError::TooLarge,
+            InspectError::Read("in use".to_owned()),
+        ] {
+            state.rows[0].status = Status::Unreadable(error);
+            assert_eq!(primary(&state), [RowAction::Copy]);
+            assert_eq!(state.file_choices()[0].why_not, "This file can't be used.");
+        }
     }
 
     #[test]
@@ -1161,15 +1322,35 @@ mod tests {
     }
 
     #[test]
+    fn a_rescan_tries_a_file_that_couldnt_be_read_again() {
+        let root = eve_root();
+        let mut state = state(Some(root.path().to_path_buf()));
+        settle(&mut state);
+        // As when another program had it open for a moment.
+        state.rows[1].status = Status::Unreadable(InspectError::Read("in use".to_owned()));
+        let damaged = state.rows[0].status.clone();
+        assert!(matches!(damaged, Status::Unreadable(_)));
+        state.rescan();
+        assert_eq!(state.rows[1].status, Status::Pending);
+        // What the damaged one holds is the same, so it isn't read again.
+        assert_eq!(state.rows[0].status, damaged);
+        settle(&mut state);
+        assert!(matches!(state.rows[1].status, Status::Readable(_)));
+    }
+
+    #[test]
     fn a_folder_without_settings_is_explained() {
         let empty = tempfile::tempdir().unwrap();
         let state = state(Some(empty.path().to_path_buf()));
         assert!(state.profiles.is_empty());
         assert!(state.rows.is_empty());
         let problem = state.problem.unwrap();
+        assert_eq!(problem.text, NO_SETTINGS);
+        // Where it looked, and why that wasn't it, is in the tooltip.
+        let detail = problem.detail.unwrap();
         assert!(
-            problem.starts_with("No EVE settings were found in "),
-            "{problem}"
+            detail.starts_with("There are no EVE settings in "),
+            "{detail}"
         );
     }
 
@@ -1178,13 +1359,18 @@ mod tests {
         let empty = tempfile::tempdir().unwrap();
         let state = state(Some(empty.path().join("nope")));
         let problem = state.problem.unwrap();
-        assert!(problem.starts_with("Can't read the folder "), "{problem}");
+        // The system's own words are only in the tooltip.
+        assert_eq!(problem.text, NO_SETTINGS);
+        let detail = problem.detail.unwrap();
+        assert!(detail.starts_with("Can't read the folder "), "{detail}");
     }
 
     #[test]
     fn starting_with_no_folder_asks_for_one() {
         let state = state(None);
-        assert!(state.problem.unwrap().contains("Enter the folder below"));
+        let problem = state.problem.unwrap();
+        assert!(problem.text.contains("choose the folder yourself"));
+        assert!(problem.detail.unwrap().starts_with("Couldn't find where"));
         assert!(state.profiles.is_empty());
     }
 

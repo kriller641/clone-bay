@@ -18,7 +18,8 @@ use clone_bay_core::names::NameBook;
 use crate::background::{poll, Polled};
 use crate::list_keys::{self, Step};
 use crate::list_model::{
-    capitalise, compare_entries, display_name, kind_label, matches_search, Row, Sort, Status,
+    capitalise, compare_entries, display_name, kind_label, matches_search, unusable_text, Row,
+    Sort, Status,
 };
 use crate::services::Services;
 use crate::services::Wake;
@@ -66,6 +67,20 @@ fn a_kind(kind: FileKind) -> &'static str {
         FileKind::Account => "an account",
         FileKind::Character => "a character",
     }
+}
+
+/// One sentence on what a file of this kind holds, for the panel beside the
+/// file list. Nothing is being copied there, so chat channels are named too.
+pub fn holds_line(kind: FileKind) -> String {
+    let chat = match kind {
+        FileKind::Account => "",
+        FileKind::Character => "chat channels, ",
+    };
+    format!(
+        "{} file holds the {chat}{}.",
+        capitalise(a_kind(kind)),
+        contents_summary(kind)
+    )
 }
 
 /// What a file of this kind holds, and what it doesn't: EVE splits a
@@ -317,6 +332,8 @@ pub struct CopyFlow {
     pub source: SettingsFileEntry,
     pub source_name: Option<String>,
     pub candidates: Vec<Candidate>,
+    /// Whether the names of characters without one are being looked up.
+    pub looking_up_names: bool,
     /// What to copy.
     pub scope: ScopePicker,
     /// What was last chosen to copy, as saved.
@@ -367,6 +384,7 @@ impl CopyFlow {
         source: &SettingsFileEntry,
         rows: &[Row],
         names: &NameBook,
+        looking_up_names: bool,
         services: Services,
         wake: Wake,
     ) -> Self {
@@ -380,7 +398,7 @@ impl CopyFlow {
                 entry: row.entry.clone(),
                 name: name_of(&row.entry),
                 unusable: match &row.status {
-                    Status::Unreadable(error) => Some(error.to_string()),
+                    Status::Unreadable(error) => Some(unusable_text(error).to_owned()),
                     Status::Pending | Status::Readable(_) => None,
                 },
                 ticked: false,
@@ -405,6 +423,7 @@ impl CopyFlow {
             source: source.clone(),
             source_name: name_of(source),
             candidates,
+            looking_up_names,
             scope,
             choices,
             opening_choice,
@@ -427,6 +446,19 @@ impl CopyFlow {
             pending: None,
             services,
             wake,
+        }
+    }
+
+    /// Names have been looked up since the screen was opened: shows them, and
+    /// whether more are still being looked up.
+    pub fn names_changed(&mut self, names: &NameBook, looking_up: bool) {
+        self.looking_up_names = looking_up;
+        let name_of = |entry: &SettingsFileEntry| {
+            display_name(names, entry.kind, entry.id).map(str::to_owned)
+        };
+        self.source_name = name_of(&self.source);
+        for candidate in &mut self.candidates {
+            candidate.name = name_of(&candidate.entry);
         }
     }
 

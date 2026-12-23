@@ -779,28 +779,28 @@ fn a_probe_number_picks_the_probe_out_and_lets_it_go_again() {
 }
 
 #[test]
-fn the_arrows_beside_a_position_move_the_probe_fifty_kilometres() {
-    use crate::formation_view::{LEFT_ARROW, RIGHT_ARROW};
+fn minus_and_plus_beside_a_position_move_the_probe_fifty_kilometres() {
+    use crate::formation_view::nudge_name;
     let dir = profile();
     let mut ui = editor(dir.path(), EveStatus::NotRunning);
-    // "long" has one probe at the centre: three boxes, an arrow each side.
+    // "long" has one probe at the centre: three boxes, a button each side.
     let before = flow(&ui).formations.get(13).unwrap().probes[0];
-    let lefts: Vec<_> = ui
-        .get_all_by_label(LEFT_ARROW)
-        .map(|arrow| arrow.rect().center())
-        .collect();
-    let rights: Vec<_> = ui
-        .get_all_by_label(RIGHT_ARROW)
-        .map(|arrow| arrow.rect().center())
-        .collect();
-    assert_eq!((lefts.len(), rights.len()), (3, 3));
-    // Left of the first box: north, which is +z.
-    click_at(&mut ui, lefts[0]);
-    // Right of the second box: east, which is -x.
-    click_at(&mut ui, rights[1]);
-    // Left of the third box, twice: up, which is +y.
-    click_at(&mut ui, lefts[2]);
-    click_at(&mut ui, lefts[2]);
+    let left_of = |ui: &Ui, direction: &str| {
+        let name = nudge_name(1, direction);
+        ui.get_by_label(&name).rect().left()
+    };
+    assert_eq!(nudge_name(1, "north"), "Move probe 1 50 km north");
+    // The number goes down on the left and up on the right: north, west and
+    // up are the ways the numbers grow.
+    assert!(left_of(&ui, "south") < left_of(&ui, "north"));
+    assert!(left_of(&ui, "north") < left_of(&ui, "east"));
+    assert!(left_of(&ui, "east") < left_of(&ui, "west"));
+    assert!(left_of(&ui, "west") < left_of(&ui, "down"));
+    assert!(left_of(&ui, "down") < left_of(&ui, "up"));
+    // North is +z, east is -x and up, twice, is +y.
+    for direction in ["north", "east", "up", "up"] {
+        click(&mut ui, &nudge_name(1, direction));
+    }
     let after = flow(&ui).formations.get(13).unwrap().probes[0];
     assert_eq!(after.z, before.z + 50_000.0);
     assert_eq!(after.x, before.x - 50_000.0);
@@ -1120,7 +1120,7 @@ fn one_formation_or_all_of_them_can_be_copied_to_the_clipboard() {
     // The formation being shown, as edited: unsaved changes are included.
     click(&mut ui, "skatter  (2 probes)");
     click(&mut ui, "Double size");
-    click(&mut ui, "Copy this one");
+    click(&mut ui, "Copy to clipboard");
     // Just the formation and its probes: north, west, up, range.
     assert_eq!(
         copied(),
@@ -1129,7 +1129,7 @@ fn one_formation_or_all_of_them_can_be_copied_to_the_clipboard() {
     ui.get_by_label("Copied 1 formation to the clipboard.");
 
     // All of them, in the order listed, without the client's scratch entry.
-    click(&mut ui, "Copy all");
+    click(&mut ui, "Copy all to clipboard");
     assert_eq!(
         copied(),
         "formation: skatter\nprobe: 0 600 0 0.25\nprobe: 0 -200 800 0.25\n\n\
@@ -1139,7 +1139,7 @@ fn one_formation_or_all_of_them_can_be_copied_to_the_clipboard() {
 
     // A clipboard that can't be written to is reported.
     *clipboard.broken.lock().unwrap() = true;
-    click(&mut ui, "Copy this one");
+    click(&mut ui, "Copy to clipboard");
     assert_eq!(flow(&ui).share_note, None);
     ui.get_by_label("Nothing was copied: the clipboard couldn't be written to (busy).");
 
@@ -1158,7 +1158,7 @@ fn pasted_formations_are_added_without_replacing_anything() {
     let settings_before = fs::read(dir.path().join("core_user_1.dat")).unwrap();
 
     // An empty clipboard adds nothing and says so.
-    click(&mut ui, "Paste");
+    click(&mut ui, "Paste from clipboard");
     assert_eq!(names_of(&ui), ["skatter", "long"]);
     assert!(!flow(&ui).is_dirty());
     ui.get_by_label("Nothing was pasted: the clipboard has no text on it.");
@@ -1168,7 +1168,7 @@ fn pasted_formations_are_added_without_replacing_anything() {
          formation: Wide\nprobe: 0 0 0 4\nprobe: -50 0 25.5 4\n"
             .to_owned(),
     );
-    click(&mut ui, "Paste");
+    click(&mut ui, "Paste from clipboard");
     // One that shares a name with a formation here gets a name of its own.
     assert_eq!(names_of(&ui), ["skatter", "long", "long 2", "Wide"]);
     let added = flow(&ui).formations.list()[2].clone();
@@ -1206,8 +1206,8 @@ fn pasted_formations_are_added_without_replacing_anything() {
 fn what_is_copied_can_be_pasted_back() {
     let dir = profile();
     let (mut ui, _clipboard) = editor_with_clipboard(dir.path());
-    click(&mut ui, "Copy all");
-    click(&mut ui, "Paste");
+    click(&mut ui, "Copy all to clipboard");
+    click(&mut ui, "Paste from clipboard");
     assert_eq!(names_of(&ui), ["skatter", "long", "skatter 2", "long 2"]);
     let list = flow(&ui).formations.list();
     assert_eq!(list[2].probes, list[0].probes);
@@ -1222,7 +1222,7 @@ fn pasting_text_with_anything_wrong_in_it_adds_nothing() {
 
     // The first formation is fine; the second has a range the game lacks.
     put("formation: Fine\nprobe: 0 0 0 4\nformation: Odd\nprobe: 0 0 0 3\n");
-    click(&mut ui, "Paste");
+    click(&mut ui, "Paste from clipboard");
     assert_eq!(names_of(&ui), ["skatter", "long"]);
     assert!(!flow(&ui).is_dirty() && !flow(&ui).can_undo());
     assert_eq!(flow(&ui).share_note, None);
@@ -1232,10 +1232,10 @@ fn pasting_text_with_anything_wrong_in_it_adds_nothing() {
 
     // Whatever else happened to be on the clipboard.
     put("some other text that was copied");
-    click(&mut ui, "Paste");
+    click(&mut ui, "Paste from clipboard");
     ui.get_by_label("Nothing was pasted: it doesn't hold probe formations copied from Clone Bay.");
     put("formation: Fine\nprobe: 1 2 3\n");
-    click(&mut ui, "Paste");
+    click(&mut ui, "Paste from clipboard");
     ui.get_by_label(
         "Nothing was pasted: line 2 isn't understood: a probe needs four numbers: north, west, \
          up, range.",
@@ -1244,7 +1244,7 @@ fn pasting_text_with_anything_wrong_in_it_adds_nothing() {
 
     // A good paste afterwards clears the message.
     put("formation: Fine\nprobe: 0 0 0 4\n");
-    click(&mut ui, "Paste");
+    click(&mut ui, "Paste from clipboard");
     assert_eq!(names_of(&ui), ["skatter", "long", "Fine"]);
     assert_eq!(flow(&ui).problem, None);
 }
@@ -1254,12 +1254,12 @@ fn the_copy_buttons_need_something_to_copy() {
     let dir = profile();
     let (mut ui, clipboard) = editor_with_clipboard(dir.path());
     let disabled = |ui: &Ui, label: &str| ui.get_by_label(label).accesskit_node().is_disabled();
-    assert!(!disabled(&ui, "Copy this one") && !disabled(&ui, "Copy all"));
+    assert!(!disabled(&ui, "Copy to clipboard") && !disabled(&ui, "Copy all to clipboard"));
     click(&mut ui, "Delete");
     click(&mut ui, "Delete");
     assert!(names_of(&ui).is_empty());
-    assert!(disabled(&ui, "Copy this one") && disabled(&ui, "Copy all"));
-    assert!(!disabled(&ui, "Paste"));
+    assert!(disabled(&ui, "Copy to clipboard") && disabled(&ui, "Copy all to clipboard"));
+    assert!(!disabled(&ui, "Paste from clipboard"));
     // Asked anyway, nothing is put on the clipboard.
     flow_mut(&mut ui).copy_all();
     flow_mut(&mut ui).copy_current();
@@ -1325,6 +1325,59 @@ fn a_name_typed_a_letter_at_a_time_is_one_step_to_undo() {
 }
 
 #[test]
+fn save_and_leave_stays_when_a_formation_isnt_valid() {
+    let dir = profile();
+    let mut ui = editor(dir.path(), EveStatus::NotRunning);
+    flow_mut(&mut ui)
+        .formations
+        .get_mut(13)
+        .unwrap()
+        .name
+        .clear();
+    click(&mut ui, "Back to the file list");
+    click(&mut ui, "Save and leave");
+    assert!(flow(&ui).is_dirty() && !flow(&ui).busy());
+    let why = format!("{}.", flow(&ui).invalid().unwrap());
+    ui.get_by_label(&why);
+}
+
+#[test]
+fn a_probes_whole_row_fits_or_can_be_seen_to_scroll() {
+    let dir = profile();
+    let mut ui = editor(dir.path(), EveStatus::NotRunning);
+    // What a scroll bar's handle looks like: wide, flat and not see-through.
+    let sideways_bar = |ui: &Ui, right_half: f32| {
+        ui.output().shapes.iter().any(|shape| match &shape.shape {
+            egui::Shape::Rect(bar) => {
+                let size = bar.rect.size();
+                bar.rect.left() >= right_half
+                    && size.x > 100.0
+                    && (3.0..12.0).contains(&size.y)
+                    && bar.fill.a() == 255
+            }
+            _ => false,
+        })
+    };
+    for (width, fits) in [(1560.0, true), (1024.0, true), (720.0, false)] {
+        ui.set_size(egui::vec2(width, 700.0));
+        ui.hover_at(egui::pos2(5.0, 5.0));
+        ui.run_steps(10);
+        let remove = ui.get_by_label("Remove").rect();
+        assert_eq!(remove.right() <= width, fits, "at {width}: {remove:?}");
+        assert_eq!(sideways_bar(&ui, 250.0), !fits, "at {width}");
+        // The list on the left keeps its room too.
+        for label in ["Copy to clipboard", "Paste from clipboard", "Reset view"] {
+            let left = ui.get_by_label(label).rect();
+            let name = ui.get_by_label("Name").rect();
+            assert!(left.right() <= name.left(), "at {width}: {label} {left:?}");
+        }
+    }
+    // Further along can be scrolled to.
+    click(&mut ui, "Remove");
+    assert!(flow(&ui).formations.get(13).unwrap().probes.is_empty());
+}
+
+#[test]
 fn esc_and_the_mouse_back_button_leave_the_editor() {
     let dir = profile();
     let mut ui = editor(dir.path(), EveStatus::NotRunning);
@@ -1342,7 +1395,7 @@ fn esc_with_a_formation_not_saved_asks_first() {
     let mut ui = editor(dir.path(), EveStatus::NotRunning);
     click(&mut ui, "Duplicate");
     press_esc(&mut ui);
-    ui.get_by_label("Leave without saving?");
+    ui.get_by_label("Save your changes before leaving?");
     click(&mut ui, "Keep editing");
     assert!(flow(&ui).is_dirty());
     press_esc(&mut ui);

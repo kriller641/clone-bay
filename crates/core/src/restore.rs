@@ -111,6 +111,12 @@ pub fn list_backups(file: &Path) -> Vec<Backup> {
     backups.into_iter().map(|(_, backup)| backup).collect()
 }
 
+/// Whether `backup` holds exactly what `now` was taken of, so restoring it
+/// would change nothing. A backup that can't be read is not the same.
+pub fn holds_the_same(backup: &Backup, now: Fingerprint) -> bool {
+    read_settings_bytes(&backup.path).is_ok_and(|bytes| Fingerprint::of(&bytes) == now)
+}
+
 /// Whether `folder` is, or is inside, a folder of backups in any layout
 /// this app has used. Its files are backups, never settings to change.
 pub fn is_backup_folder(folder: &Path) -> bool {

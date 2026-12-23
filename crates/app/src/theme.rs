@@ -15,8 +15,9 @@ const FIELD: Color32 = Color32::from_rgb(0x0e, 0x13, 0x1a);
 pub const LINE: Color32 = Color32::from_rgb(0x2a, 0x36, 0x46);
 const BUTTON_LINE: Color32 = Color32::from_rgb(0x3a, 0x4a, 0x5e);
 pub const TEXT: Color32 = Color32::from_rgb(0xdb, 0xe3, 0xec);
-/// Secondary text: IDs, sizes, dates and hints.
-pub const DIM: Color32 = Color32::from_rgb(0x87, 0x96, 0xa8);
+/// Secondary text: IDs, sizes, dates and hints. Light enough to be read on
+/// a selected row too.
+pub const DIM: Color32 = Color32::from_rgb(0x93, 0xa2, 0xb4);
 /// The one button on a screen that moves the user forward, and marks on
 /// what they have changed.
 pub const ACCENT: Color32 = Color32::from_rgb(0x5a, 0xa9, 0xee);
@@ -123,7 +124,7 @@ mod tests {
                 assert!(ratio >= 4.5, "{text:?} on {surface:?} is only {ratio:.1}");
             }
         }
-        for surface in [BACKGROUND, PANEL] {
+        for surface in [BACKGROUND, PANEL, SELECTED, NOTE, CAUTION] {
             let ratio = contrast(DIM, surface);
             assert!(
                 ratio >= 4.5,
@@ -132,6 +133,31 @@ mod tests {
         }
         assert!(contrast(ON_ACCENT, ACCENT) >= 4.5);
         assert!(contrast(TEXT, RAISED) >= 4.5);
+    }
+
+    /// `colour` as it looks when drawn over `behind` with `alpha`.
+    fn faded(colour: Color32, behind: Color32, alpha: f32) -> Color32 {
+        let mix = |a: u8, b: u8| (f32::from(a) * alpha + f32::from(b) * (1.0 - alpha)) as u8;
+        Color32::from_rgb(
+            mix(colour.r(), behind.r()),
+            mix(colour.g(), behind.g()),
+            mix(colour.b(), behind.b()),
+        )
+    }
+
+    #[test]
+    fn the_text_of_a_disabled_button_can_be_read() {
+        let visuals = visuals();
+        let alpha = visuals.disabled_alpha();
+        let button = visuals.widgets.inactive;
+        for surface in [BACKGROUND, PANEL] {
+            let fill = faded(button.weak_bg_fill, surface, alpha);
+            let text = faded(button.fg_stroke.color, fill, alpha);
+            let ratio = contrast(text, fill);
+            assert!(ratio >= 3.0, "on {surface:?} it is only {ratio:.1}");
+            // Still plainly weaker than the text of one that can be pressed.
+            assert!(ratio < contrast(TEXT, RAISED) / 1.5);
+        }
     }
 
     #[test]

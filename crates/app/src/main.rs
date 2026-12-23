@@ -21,6 +21,9 @@ mod edit_flow;
 #[cfg(test)]
 mod edit_ui_tests;
 mod edit_view;
+mod eve_watch;
+#[cfg(test)]
+mod eve_watch_ui_tests;
 mod formation_flow;
 #[cfg(test)]
 mod formation_ui_tests;

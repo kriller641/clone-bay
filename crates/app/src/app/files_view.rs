@@ -51,6 +51,11 @@ impl App {
                 self.state.rescan();
             }
         });
+        // With no files there is nothing to narrow down.
+        if self.state.rows.is_empty() {
+            ui.add_space(4.0);
+            return;
+        }
         ui.horizontal(|ui| {
             let search = ui.add(
                 egui::TextEdit::singleline(&mut self.state.search)
@@ -137,11 +142,18 @@ impl App {
             .animate_scrolling(false)
             // Cells would otherwise stack what they hold, at the top of the row.
             .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
-            .column(Column::initial(190.0).at_least(80.0).clip(true))
+            // The name gets whatever the others leave, also when the window
+            // is made wider, so it isn't resized by hand itself.
+            .column(
+                Column::remainder()
+                    .at_least(160.0)
+                    .clip(true)
+                    .resizable(false),
+            )
             .column(Column::auto().at_least(80.0))
             .column(Column::auto().at_least(120.0))
             .column(Column::auto().at_least(80.0))
-            .column(Column::remainder().at_least(110.0).clip(true));
+            .column(Column::auto().at_least(110.0));
         if let Some(row) = scroll_to {
             table = table.scroll_to_row(row, None);
         }
@@ -177,8 +189,7 @@ impl App {
                         match (name, entry.kind) {
                             (Some(name), _) if unusable => ui.weak(name),
                             (Some(name), _) => ui.strong(name),
-                            (None, FileKind::Account) => ui.weak("no label"),
-                            (None, FileKind::Character) => ui.label(""),
+                            (None, kind) => ui.weak(no_name_text(kind, state.looking_up_names())),
                         };
                         if unusable {
                             let text = egui::RichText::new("Can't use").color(theme::PROBLEM);
@@ -307,21 +318,35 @@ impl App {
         let (kind, id) = (row.entry.kind, row.entry.id);
         ui.add_space(6.0);
         let kind_and_id = format!("{} {id}", kind_label(kind));
-        match display_name(&self.state.names, kind, id) {
+        // A name that has just been looked up adds a line here; what is below
+        // stays the same widgets.
+        ui.scope(|ui| match display_name(&self.state.names, kind, id) {
             Some(name) => {
                 ui.heading(egui::RichText::new(name).strong());
                 ui.label(kind_and_id);
             }
             None => {
                 ui.heading(egui::RichText::new(kind_and_id).strong());
+                // One line, as the ID above is once there is a label, so
+                // nothing below moves when a label is given: the buttons
+                // would otherwise slip away from under a click that also
+                // finishes the typing.
+                if kind == FileKind::Account {
+                    ui.add(egui::Label::new(egui::RichText::new(LABEL_HINT).weak()).truncate());
+                }
             }
-        }
+        });
         ui.label(
             egui::RichText::new(file_name(&row.entry.path))
                 .monospace()
                 .weak(),
         );
+        ui.label(holds_line(kind));
         ui.add_space(6.0);
+        if kind == FileKind::Account {
+            self.label_box(ui, id);
+            ui.add_space(6.0);
+        }
         self.main_box(ui, kind, id);
         ui.add_space(6.0);
 
@@ -330,7 +355,7 @@ impl App {
         let width = ui.available_width();
         for choice in self.state.file_choices() {
             let button = if choice.primary {
-                primary_button(choice.label)
+                primary_button(choice.label, choice.enabled)
             } else {
                 egui::Button::new(choice.label)
             };
@@ -348,24 +373,6 @@ impl App {
             return;
         }
         ui.add_space(6.0);
-        if kind == FileKind::Account {
-            // Account IDs can't be looked up, so the user names them.
-            ui.horizontal(|ui| {
-                ui.label("Label");
-                // A fixed ID: the heading above gains a line once there is
-                // a label, which would otherwise move the box to a new ID
-                // and take the keyboard away mid-word.
-                let edit = egui::TextEdit::singleline(self.state.label_draft(id))
-                    .id(egui::Id::new(("account label", id)))
-                    .hint_text("A name for this account")
-                    .desired_width(180.0);
-                if named(ui.add(edit), "Account label").lost_focus() {
-                    let cancelled = ui.input(|input| input.key_pressed(egui::Key::Escape));
-                    self.state.finish_label_draft(cancelled);
-                }
-            });
-            ui.add_space(6.0);
-        }
         let Some(row) = self.state.selected_row() else {
             return;
         };
@@ -374,10 +381,15 @@ impl App {
                 ui.weak("Checking…");
             }
             Status::Unreadable(error) => {
-                let text = egui::RichText::new("This file can't be used.").color(theme::PROBLEM);
-                ui.horizontal(|ui| marker(ui, theme::PROBLEM, text));
-                ui.label(format!("Reason: {error}."));
-                ui.weak("Nothing has been changed.");
+                let reason = format!("Reason: {error}.");
+                let text = egui::RichText::new(unusable_text(error)).color(theme::PROBLEM);
+                ui.horizontal_wrapped(|ui| {
+                    marker(ui, theme::PROBLEM, text).on_hover_text(&reason);
+                });
+                // Also here, for anyone who can't hover.
+                technical_details(ui, |ui| {
+                    ui.label(reason);
+                });
             }
             Status::Readable(summary) => {
                 let written_by = if summary.format_version == 0 {
@@ -389,20 +401,51 @@ impl App {
                     marker(ui, theme::OK, format!("Last written by {written_by}."));
                 });
                 ui.add_space(6.0);
-                ui.strong(counted(summary.sections.len(), "section", "sections"));
-                egui::Grid::new("sections").striped(true).show(ui, |ui| {
-                    for section in &summary.sections {
-                        ui.monospace(&section.name);
-                        match section.entries {
-                            Some(count) => ui.label(counted(count, "entry", "entries")),
-                            None => ui.weak("single setting"),
-                        };
-                        ui.end_row();
-                    }
+                technical_details(ui, |ui| {
+                    ui.strong(counted(summary.sections.len(), "section", "sections"));
+                    egui::Grid::new("sections").striped(true).show(ui, |ui| {
+                        for section in &summary.sections {
+                            ui.monospace(&section.name);
+                            match section.entries {
+                                Some(count) => ui.label(counted(count, "entry", "entries")),
+                                None => ui.weak("single setting"),
+                            };
+                            ui.end_row();
+                        }
+                    });
                 });
             }
         }
     }
+
+    /// The box for the user's own name for account `id`. Account IDs can't
+    /// be looked up, so without one an account is only a number. It is in
+    /// the same place whether or not there is a label yet.
+    fn label_box(&mut self, ui: &mut egui::Ui, id: u64) {
+        ui.horizontal(|ui| {
+            ui.label("Label");
+            // A fixed ID: the heading above gains a line once there is
+            // a label, which would otherwise move the box to a new ID
+            // and take the keyboard away mid-word.
+            let edit = egui::TextEdit::singleline(self.state.label_draft(id))
+                .id(egui::Id::new(("account label", id)))
+                .hint_text("A name for this account")
+                .desired_width(180.0);
+            if named(ui.add(edit), "Account label").lost_focus() {
+                let cancelled = ui.input(|input| input.key_pressed(egui::Key::Escape));
+                self.state.finish_label_draft(cancelled);
+            }
+        });
+    }
+}
+
+/// Why an account wants a label.
+const LABEL_HINT: &str = "Add a label below to tell it apart.";
+
+/// What only someone looking into a problem needs, folded away.
+fn technical_details(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui)) {
+    ui.add_space(6.0);
+    ui.collapsing("Technical details", contents);
 }
 
 /// What a screen reader says for a row of the list.

@@ -31,9 +31,9 @@ exclude_re = ["delete ! in show_folder"]
 # Known survivors in what is still mutated, checked by hand before the
 # first release (2026-10-11):
 #
-# - crates/core/src/platform.rs: the `process_list` and `file_manager` that
+# - crates/core/src/platform.rs: the `process_list`, `client_list` and `file_manager` that
 #   are compiled on other systems. On Windows they aren't built, so mutating
-#   them does nothing. (5)
+#   them does nothing. (8)
 # - crates/app/src/services.rs (`SystemClipboard`): the real clipboard,
 #   which tests must not touch. (3)
 # - crates/app/src/services.rs (`real_updater`, `release_source`),

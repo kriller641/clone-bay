@@ -18,12 +18,14 @@ first time you run it. Choose "More info", then "Run anyway".
   the autopilot, camera and sound.
 - **Edits probe formations** and shares them with friends.
 - **Puts overview and chat tabs in order.**
-- **Restores a file from one of its backups.**
+- **Restores a file from one of its backups**, and marks the backup that is
+  the same as the file now.
 - **Updates itself** with one click when a new version is out.
 
 ## Safety
 
-- Close EVE first: the app won't change anything while EVE is running.
+- Close EVE first: the app won't change anything while EVE is running, and
+  shows a notice for as long as it is.
 - Every file is backed up before it is changed, to `clone-bay-backups` in
   the settings folder. Several changes to a file while the app is open share
   one backup, of the file as it was before the first of them.

@@ -24,6 +24,9 @@ const SELF_TEST_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
 pub struct Services {
     /// Whether the EVE client is running right now.
     pub eve_status: Arc<dyn Fn() -> EveStatus + Send + Sync>,
+    /// Looking now and then whether EVE is running, only to show a notice.
+    /// `None` means it is never looked for.
+    pub eve_hint: Option<EveHint>,
     /// The backups made while the app is open. Every write goes through it.
     pub backups: Arc<BackupSession>,
     /// Where character names are looked up.
@@ -52,6 +55,20 @@ pub struct Services {
     /// looks.
     pub updater: Option<Updater>,
 }
+
+/// How to look now and then whether EVE is running.
+#[derive(Clone)]
+pub struct EveHint {
+    pub status: Arc<dyn Fn() -> EveStatus + Send + Sync>,
+    /// How long to wait between two looks while the user is in the window.
+    pub every: std::time::Duration,
+    /// The same while they are in another one, such as the game.
+    pub every_in_background: std::time::Duration,
+}
+
+/// Often enough to notice EVE starting, seldom enough not to be a burden.
+const EVE_HINT_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
+const EVE_HINT_IN_BACKGROUND: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// Everything looking for and installing an update needs from outside.
 #[derive(Clone)]
@@ -124,6 +141,11 @@ impl Services {
     pub fn real() -> Self {
         Self {
             eve_status: Arc::new(clone_bay_core::platform::eve_status),
+            eve_hint: Some(EveHint {
+                status: Arc::new(clone_bay_core::platform::eve_status_hint),
+                every: EVE_HINT_EVERY,
+                every_in_background: EVE_HINT_IN_BACKGROUND,
+            }),
             backups: Arc::new(BackupSession::stamped_by_clock()),
             name_source: Arc::new(Esi::new(env!("CARGO_PKG_VERSION"))),
             type_name_source: Arc::new(Esi::for_item_types(env!("CARGO_PKG_VERSION"))),
@@ -416,6 +438,7 @@ pub mod test_support {
         pub fn for_tests() -> Self {
             Self {
                 eve_status: Arc::new(|| EveStatus::NotRunning),
+                eve_hint: None,
                 backups: Arc::new(BackupSession::new("T")),
                 name_source: FakeNames::knowing(&[]),
                 type_name_source: FakeNames::knowing(&[]),

@@ -8,7 +8,7 @@ use std::thread;
 use clone_bay_core::discovery::FileKind;
 use clone_bay_core::names::look_up;
 
-use super::State;
+use super::{Screen, State};
 use crate::background::{poll, Polled};
 use crate::list_model::capitalise;
 
@@ -82,6 +82,7 @@ impl State {
                 // it again.
                 self.names_task = None;
                 self.names_problem = Some(NamesNote::new(NO_CHARACTER_NAMES, NAMES_LOST));
+                self.tell_copy_screen();
                 return;
             }
         };
@@ -101,6 +102,7 @@ impl State {
             // Another profile may have been opened in the meantime.
             self.start_name_lookup();
         }
+        self.tell_copy_screen();
     }
 
     pub(super) fn save_names(&mut self) {
@@ -109,6 +111,19 @@ impl State {
                 self.names_problem =
                     Some(NamesNote::new("Couldn't save names", &error.to_string()));
             }
+        }
+    }
+
+    /// Whether character names are being looked up right now.
+    pub fn looking_up_names(&self) -> bool {
+        self.names_task.is_some()
+    }
+
+    /// Gives an open copy screen the names learned since it was opened.
+    fn tell_copy_screen(&mut self) {
+        let looking_up = self.looking_up_names();
+        if let Screen::Copy(flow) = &mut self.screen {
+            flow.names_changed(&self.names, looking_up);
         }
     }
 

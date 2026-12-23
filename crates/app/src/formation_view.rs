@@ -3,6 +3,7 @@
 
 use clone_bay_core::formations::{Direction, Preset, View, AU, KM, MAX_PROBES, RANGE_OPTIONS};
 use eframe::egui;
+use egui_extras::{Size, StripBuilder};
 
 use crate::formation_flow::{
     balance_note, nudged, parse_degrees, parse_distance_km, parse_factor, parse_km, range_label,
@@ -10,9 +11,12 @@ use crate::formation_flow::{
 };
 use crate::list_model::screen_title;
 use crate::list_model::{counted, format_decimal};
+use crate::saving::BACKED_UP_DETAIL;
 use crate::viewer::{self, Camera, Picked};
 use crate::widgets::Request;
-use crate::widgets::{footer, problem_line, save_buttons, save_messages, typed_number, SaveButton};
+use crate::widgets::{
+    footer, named, problem_line, save_buttons, save_messages, typed_number, SaveButton,
+};
 
 /// How much of the room under the list the picture takes, each way, within
 /// the sizes below.
@@ -26,9 +30,21 @@ pub fn title(flow: &FormationFlow) -> String {
     screen_title("Probe formations for", &flow.entry, flow.name.as_deref())
 }
 
-/// The arrows on the buttons either side of a coordinate.
-pub const LEFT_ARROW: &str = "\u{25C0}";
-pub const RIGHT_ARROW: &str = "\u{25B6}";
+/// The buttons either side of a coordinate: the left one lowers the number,
+/// the right one raises it.
+const MINUS: &str = "\u{2212}";
+const PLUS: &str = "+";
+
+/// The room a probe's whole row takes, with the scroll bar beside it.
+const EDITOR_WIDTH: f32 = 724.0;
+/// The least room for the list of formations and the picture.
+const LIST_MIN_WIDTH: f32 = 280.0;
+
+/// How wide the list of formations is, out of `total`: half, but less when
+/// the table of probes needs the room more.
+fn list_width(total: f32) -> f32 {
+    (total / 2.0).min((total - EDITOR_WIDTH).max(LIST_MIN_WIDTH))
+}
 
 /// What "Balance" and "Centre" do, shown when the pointer rests on them.
 const BALANCE_HINT: &str = "Keeps your probes where they are and adds one counterweight probe \
@@ -90,7 +106,8 @@ pub fn draw(ui: &mut egui::Ui, flow: &mut FormationFlow) -> Request {
         if let Some(note) = &flow.share_note {
             ui.label(format!("{note}."));
         }
-        save_messages(ui, &mut flow.saving);
+        let saved = flow.saving.saved_text();
+        save_messages(ui, &mut flow.saving, saved, Some(BACKED_UP_DETAIL));
         let unsaved = flow.is_dirty().then(|| "Changes not saved".to_owned());
         match save_buttons(ui, flow.busy(), flow.can_save(), flow.is_dirty(), unsaved) {
             Some(SaveButton::Save) => flow.save(),
@@ -106,32 +123,50 @@ pub fn draw(ui: &mut egui::Ui, flow: &mut FormationFlow) -> Request {
     let mut step = None;
     let body_height = ui.available_height();
     if flow.readable() {
-        ui.columns(2, |columns| {
-            // Scrolls when the window is too short for the list and the
-            // picture, so neither is drawn over the buttons.
-            egui::ScrollArea::vertical()
-                .id_salt("formation list")
-                .max_height(body_height)
-                .auto_shrink([false, false])
-                .show(&mut columns[0], |ui| {
-                    formation_list(ui, flow);
-                    ui.add_space(10.0);
-                    picture(ui, flow, body_height);
+        let list_width = list_width(ui.available_width());
+        StripBuilder::new(ui)
+            .size(Size::exact(list_width))
+            .size(Size::remainder())
+            .horizontal(|mut strip| {
+                // Scrolls when the window is too short for the list and the
+                // picture, so neither is drawn over the buttons.
+                strip.cell(|ui| {
+                    egui::ScrollArea::vertical()
+                        .id_salt("formation list")
+                        .max_height(body_height)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            formation_list(ui, flow);
+                            ui.add_space(10.0);
+                            picture(ui, flow, body_height);
+                        });
                 });
-            // Both ways: in a narrow window a probe's row is wider than
-            // the column.
-            egui::ScrollArea::both()
-                .id_salt("formation")
-                .max_height(body_height)
-                .auto_shrink([false, false])
-                .show(&mut columns[1], |ui| {
-                    formation_editor(ui, flow, &mut typing, &mut step);
+                // Both ways: in a narrow window a probe's row is wider than
+                // its half. The bars are always in sight then, as nothing
+                // else shows that there is more.
+                strip.cell(|ui| {
+                    ui.spacing_mut().scroll = visible_bars();
+                    egui::ScrollArea::both()
+                        .id_salt("formation")
+                        .max_height(body_height)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            formation_editor(ui, flow, &mut typing, &mut step);
+                        });
                 });
-        });
+            });
     }
     let now = ui.input(|input| input.time);
     flow.finish_frame(before, typing, step, now);
     request
+}
+
+/// Scroll bars that don't fade away when the pointer is elsewhere.
+fn visible_bars() -> egui::style::ScrollStyle {
+    egui::style::ScrollStyle {
+        foreground_color: true,
+        ..egui::style::ScrollStyle::solid()
+    }
 }
 
 /// The left half: the formations, and adding and removing them.
@@ -192,13 +227,13 @@ fn formation_list(ui: &mut egui::Ui, flow: &mut FormationFlow) {
     });
     // Sharing formations with other players through the clipboard, apart
     // from the settings file.
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         let has_current = flow.current.is_some();
         let has_any = !flow.formations.list().is_empty();
         if ui
-            .add_enabled(has_current, egui::Button::new("Copy this one"))
+            .add_enabled(has_current, egui::Button::new("Copy to clipboard"))
             .on_hover_text(
-                "Copies the formation being shown to the clipboard as a few lines of text, \
+                "Copies the formation being shown as a few lines of text, \
                  to paste to another player. Only its name and probes are copied.",
             )
             .clicked()
@@ -206,14 +241,14 @@ fn formation_list(ui: &mut egui::Ui, flow: &mut FormationFlow) {
             flow.copy_current();
         }
         if ui
-            .add_enabled(has_any, egui::Button::new("Copy all"))
-            .on_hover_text("Copies every formation in the list to the clipboard as text.")
+            .add_enabled(has_any, egui::Button::new("Copy all to clipboard"))
+            .on_hover_text("Copies every formation in the list as text.")
             .clicked()
         {
             flow.copy_all();
         }
         if ui
-            .button("Paste")
+            .button("Paste from clipboard")
             .on_hover_text(
                 "Adds the formations in the text on the clipboard, copied from Clone Bay \
                  by you or another player. Nothing here is replaced.",
@@ -238,7 +273,7 @@ fn picture(ui: &mut egui::Ui, flow: &mut FormationFlow, body_height: f32) {
         return;
     };
     let camera = &mut flow.camera;
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.strong("Picture");
         let views = [
             (
@@ -284,23 +319,35 @@ fn picture(ui: &mut egui::Ui, flow: &mut FormationFlow, body_height: f32) {
     ui.weak("Drag to turn, scroll to zoom, click a probe to pick it out in the table.");
 }
 
-/// A small arrow button that moves a coordinate by `step` metres, towards
-/// `direction`. Returns the new coordinate when clicked. It is greyed out
+/// A small button that moves a coordinate by `step` metres, which takes
+/// probe number `probe` towards `direction`. Returns the new coordinate when clicked. It is greyed out
 /// when the move would take the probe further than one can be placed.
 fn nudge_button(
     ui: &mut egui::Ui,
-    arrow: &str,
+    sign: &str,
+    probe: usize,
     direction: &str,
     coordinate: f64,
     step: f64,
 ) -> Option<f64> {
     let moved = nudged(coordinate, step);
     let hint = format!("Move {:.0} km {direction}", step.abs() / KM);
-    ui.add_enabled(moved.is_some(), egui::Button::new(arrow).small())
-        .on_hover_text(hint)
+    // A square, so the two are the same size.
+    let button = egui::Button::new(sign)
+        .small()
+        .min_size(egui::Vec2::splat(NUDGE_BUTTON_WIDTH));
+    let response = ui.add_enabled(moved.is_some(), button).on_hover_text(hint);
+    named(response, &nudge_name(probe, direction))
         .clicked()
         .then_some(moved)
         .flatten()
+}
+
+const NUDGE_BUTTON_WIDTH: f32 = 20.0;
+
+/// What a screen reader says for the button that moves a probe.
+pub fn nudge_name(probe: usize, direction: &str) -> String {
+    format!("Move probe {probe} {:.0} km {direction}", NUDGE / KM)
 }
 
 /// The Undo and Redo buttons. They sit with the tools that change a
@@ -365,7 +412,10 @@ fn formation_editor(
     ui.add_space(4.0);
 
     let mut remove = None;
-    egui::Grid::new("probes").striped(true).show(ui, |ui| {
+    // Closer together than usual, so a row fits a window 1024 wide.
+    let gaps = egui::vec2(5.0, ui.spacing().item_spacing.y);
+    let table = egui::Grid::new("probes").striped(true).spacing(gaps);
+    table.show(ui, |ui| {
         ui.strong("#");
         ui.strong("N/S (km)")
             .on_hover_text("Kilometres north of the centre; negative is south");
@@ -396,9 +446,10 @@ fn formation_editor(
             for (axis, coordinate, grows, shrinks) in axes {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
-                    // The arrows are in the order of the heading: the left
-                    // one moves towards the direction named first.
-                    let mut moved = nudge_button(ui, LEFT_ARROW, grows, *coordinate, NUDGE);
+                    // Less on the left and more on the right, as the number
+                    // in the box between them changes.
+                    let number = index + 1;
+                    let mut moved = nudge_button(ui, MINUS, number, shrinks, *coordinate, -NUDGE);
                     let box_id = ui.id().with(("probe", id, index, axis));
                     let shown = format_decimal(*coordinate / KM);
                     let (_, typed) =
@@ -406,7 +457,7 @@ fn formation_editor(
                     if let Some(km) = typed {
                         *typing |= type_coordinate(coordinate, km);
                     }
-                    moved = moved.or(nudge_button(ui, RIGHT_ARROW, shrinks, *coordinate, -NUDGE));
+                    moved = moved.or(nudge_button(ui, PLUS, number, grows, *coordinate, NUDGE));
                     if let Some(moved) = moved {
                         *coordinate = moved;
                     }
@@ -581,6 +632,15 @@ fn formation_editor(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_list_gives_way_to_the_table_but_only_so_far() {
+        // Half each when there is plenty of room.
+        assert_eq!(list_width(1600.0), 800.0);
+        // Then the table keeps what it needs, until the list is at its least.
+        assert_eq!(list_width(1100.0), 1100.0 - EDITOR_WIDTH);
+        assert_eq!(list_width(700.0), LIST_MIN_WIDTH);
+    }
 
     #[test]
     fn views_are_named_plainly() {

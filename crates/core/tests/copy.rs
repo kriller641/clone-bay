@@ -12,8 +12,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use clone_bay_core::copy::{
-    execute_copy, plan_copy, plan_copy_scoped, source_chat_channels, Action, ExecuteError, Outcome,
-    PlanError,
+    execute_copy, is_harmless_skip, plan_copy, plan_copy_scoped, source_chat_channels, Action,
+    ExecuteError, Outcome, PlanError,
 };
 use clone_bay_core::discovery::FileKind;
 use clone_bay_core::groups::{chat_channels, same_settings, Scope, Selection};
@@ -915,6 +915,12 @@ fn a_target_that_already_has_the_chosen_settings_is_skipped() {
             reason: "it already has these settings".to_owned()
         }
     );
+    // That is as it should be; any other reason is worth a look.
+    let Action::Skip { reason } = &plan.targets[0].action else {
+        unreachable!()
+    };
+    assert!(is_harmless_skip(reason));
+    assert!(!is_harmless_skip("the file is read-only"));
     assert_eq!(
         execute_copy(
             &plan,

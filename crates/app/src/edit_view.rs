@@ -12,6 +12,7 @@ use crate::edit_flow::{
 };
 use crate::list_model::screen_title;
 use crate::list_model::{counted, format_decimal};
+use crate::saving::BACKED_UP_DETAIL;
 use crate::theme;
 use crate::widgets::Request;
 use crate::widgets::{
@@ -37,7 +38,8 @@ pub fn draw(ui: &mut egui::Ui, flow: &mut EditFlow, names: &NameBook) -> Request
     // bottom of the window (see `footer`).
     footer(ui, |ui| {
         problem_line(ui, flow.problem.as_deref());
-        save_messages(ui, &mut flow.saving);
+        let saved = flow.saving.saved_text();
+        save_messages(ui, &mut flow.saving, saved, Some(BACKED_UP_DETAIL));
         let changes = flow.changes().len();
         let unsaved =
             (changes > 0).then(|| format!("{} not saved", counted(changes, "change", "changes")));
@@ -421,7 +423,7 @@ fn systems(
             &format!("{label} ({})", counted(listed.len(), "system", "systems")),
         );
         if listed.is_empty() {
-            ui.weak("none; systems are added in the game");
+            ui.weak("None yet. Systems are added in the game.");
         } else if ui.button("Remove all systems").clicked() {
             clear = true;
         }
@@ -477,6 +479,17 @@ struct DistanceExtras<'a> {
     confirm_clear: &'a mut bool,
 }
 
+/// The distances that can be typed. A file may already hold lower ones, and
+/// those stay until the user changes them.
+fn range_note(min: i64, max: i64) -> String {
+    let range = format!("{} to {}", distance_label(min), distance_label(max));
+    if min > 0 {
+        format!("{range}. Lower distances already in the file are kept.")
+    } else {
+        range
+    }
+}
+
 /// How many ships "Add ship" offers at once.
 const SUGGESTIONS: usize = 8;
 
@@ -507,11 +520,7 @@ fn distances(
             .strong()
             .color(egui::Color32::WHITE),
         );
-        ui.weak(format!(
-            "{} to {}",
-            distance_label(min),
-            distance_label(max)
-        ));
+        ui.weak(range_note(min, max));
         let clear = ui.add_enabled(
             removable(entries) > 0,
             egui::Button::new("Clear all").small(),
@@ -546,13 +555,18 @@ fn distances(
         });
     }
     ui.indent(label, |ui| {
+        // Ships matching what has been typed; picking one adds it.
+        let mut matches = Vec::new();
         ui.horizontal(|ui| {
-            ui.label("Add ship");
-            let typed = ui.add(
-                egui::TextEdit::singleline(extras.add_input)
-                    .hint_text("Type part of its name")
-                    .desired_width(200.0),
-            );
+            let caption = ui.label("Add ship");
+            let typed = ui
+                .add(
+                    egui::TextEdit::singleline(extras.add_input)
+                        // Rows above come and go; the box stays the same.
+                        .id(ui.id().with(("add ship", label)))
+                        .desired_width(200.0),
+                )
+                .labelled_by(caption.id);
             // The note was about the last ship picked; once something else
             // is typed it no longer applies.
             if typed.changed() {
@@ -560,10 +574,13 @@ fn distances(
             }
             // Beside the box, not a hover tooltip: a tooltip would cover the
             // ships offered just below it.
-            ui.weak("Pick a ship below to add it at 500 m, then change the distance");
+            matches = search_bundled_types(extras.add_input, SUGGESTIONS);
+            ui.weak(if matches.is_empty() {
+                "Type part of a ship's name to add it"
+            } else {
+                "Pick a ship below to add it at 500 m, then change the distance"
+            });
         });
-        // Ships matching what has been typed; picking one adds it.
-        let matches = search_bundled_types(extras.add_input, SUGGESTIONS);
         if !matches.is_empty() {
             ui.horizontal_wrapped(|ui| {
                 for (type_id, name) in matches {
@@ -579,6 +596,9 @@ fn distances(
             ui.colored_label(theme::PROBLEM, note);
         }
         ui.add_space(4.0);
+        if entries.is_empty() {
+            ui.weak("None yet.");
+        }
         egui::Grid::new(label).striped(true).show(ui, |ui| {
             for index in distance_order(entries, names) {
                 let (type_id, metres) = &mut entries[index];

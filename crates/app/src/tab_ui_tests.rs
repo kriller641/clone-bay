@@ -477,7 +477,7 @@ fn leaving_with_an_order_not_saved_asks_first() {
     );
     click(&mut ui, "Open on the first tab");
     click(&mut ui, "Back to the file list");
-    ui.get_by_label("Leave without saving?");
+    ui.get_by_label("Save your changes before leaving?");
     click(&mut ui, "Leave without saving");
     assert!(ui.state().state.tabs().is_none());
     assert_eq!(

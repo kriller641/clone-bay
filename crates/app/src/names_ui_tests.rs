@@ -5,12 +5,13 @@ use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 
+use clone_bay_core::names::{Answer, LookupError, NameSource};
 use eframe::egui;
 use egui_kittest::kittest::Queryable;
 
 use crate::app::test_support::{click, harness_with, settle, shows, wait_until, Ui};
 use crate::list_model::SortColumn;
-use crate::services::test_support::FakeNames;
+use crate::services::test_support::{EveGate, FakeNames};
 use crate::services::Services;
 use crate::state::test_support::SMALL_SETTINGS;
 
@@ -251,6 +252,94 @@ fn a_label_still_being_typed_is_kept_when_a_screen_is_opened_from_the_panel() {
     click(&mut ui, "Copy to other files");
     assert!(ui.state().state.copy().is_some());
     assert_eq!(saved_label(&file, 5).as_deref(), Some("Hauler"));
+}
+
+#[test]
+fn an_account_without_a_label_is_asked_for_one_above_the_buttons() {
+    let dir = profile();
+    let mut ui = open(dir.path(), &known(), None);
+    click(&mut ui, "5");
+    let hint = "Add a label below to tell it apart.";
+    ui.get_by_label(hint);
+    let places = |ui: &Ui| {
+        ["Account label", "Mark as main", "Copy to other files"]
+            .map(|label| ui.get_by_label(label).rect())
+    };
+    let before = places(&ui);
+    assert!(before[0].bottom() < before[2].top(), "{before:?}");
+
+    // Once there is one the hint goes, and nothing has moved.
+    type_label(&mut ui, 5, "Hauler");
+    ui.key_press(egui::Key::Enter);
+    settle(&mut ui);
+    assert!(!shows(&ui, hint));
+    assert_eq!(places(&ui), before);
+
+    // A character's name is looked up, so nothing is asked for.
+    click(&mut ui, "101");
+    assert!(!shows(&ui, hint) && !shows(&ui, "Account label"));
+}
+
+#[test]
+fn a_character_without_a_name_says_whether_it_is_still_being_looked_up() {
+    let dir = profile();
+    let names = Arc::new(SlowNames::default());
+    let services = Services {
+        name_source: Arc::clone(&names) as Arc<dyn NameSource + Send + Sync>,
+        ..Services::for_tests()
+    };
+    let mut ui = harness_with(dir.path(), services);
+    assert_eq!(ui.query_all_by_label("looking up…").count(), 3);
+    assert!(!shows(&ui, "name unknown"));
+    // The copy screen, opened meanwhile, says the same of the other two.
+    click(&mut ui, "101");
+    click(&mut ui, "Copy to other files");
+    assert_eq!(ui.query_all_by_label("looking up…").count(), 2);
+
+    // Only one of them turns out to have a name.
+    names.0.open();
+    wait_until(&mut ui, |app| !app.state.looking_up_names());
+    assert_eq!(ui.query_all_by_label("looking up…").count(), 0);
+    ui.get_by_label("bob Baker");
+    ui.get_by_label("name unknown");
+    click(&mut ui, "Cancel");
+    assert_eq!(ui.query_all_by_label("name unknown").count(), 2);
+    ui.get_by_label("bob Baker");
+}
+
+/// A name service that answers, knowing only 102, once its gate is opened.
+#[derive(Default)]
+struct SlowNames(EveGate);
+
+impl NameSource for SlowNames {
+    fn resolve(&self, ids: &[u64]) -> Result<Answer, LookupError> {
+        (self.0.eve_status())();
+        FakeNames::knowing(&[(102, "bob Baker")]).resolve(ids)
+    }
+}
+
+#[test]
+fn the_name_column_is_given_the_room_the_others_leave() {
+    let dir = profile();
+    let mut ui = open(dir.path(), &known(), None);
+    let long = "A label that is much longer than the hundred and ninety points it once had";
+    let state = &mut ui.state_mut().state;
+    *state.label_draft(5) = long.to_owned();
+    state.commit_label_draft();
+    // Room for all of it, and more when the window is made wider.
+    for width in [1100.0, 1560.0] {
+        ui.set_size(egui::vec2(width, 800.0));
+        ui.run_steps(5);
+        let name = ui.get_by_label("Name").rect().left();
+        let next = ui.get_by_label("Type").rect().left();
+        let last = ui.get_by_label_contains("Last changed").rect();
+        assert!(
+            ui.get_by_label(long).rect().right() < next,
+            "cut off at {width}"
+        );
+        assert!(next - name > width - 300.0 - 460.0, "{name} to {next}");
+        assert!(last.right() < width - 300.0, "at {width}: {last:?}");
+    }
 }
 
 #[test]

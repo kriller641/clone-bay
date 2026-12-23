@@ -88,6 +88,12 @@ fn everything_beside_the_list_can_be_scrolled_to_in_the_smallest_window() {
     state.selected_file = Some(row.entry.path.clone());
     settle(&mut ui);
 
+    // The technical details are folded away until asked for.
+    click(&mut ui, "Technical details");
+    ui.run_steps(30);
+    ui.get_by_label("Account 101").scroll_to_me();
+    ui.run_steps(30);
+
     // The last things in the panel start below its edge and come into view.
     let status_top = rect(&ui, "About").top();
     assert!(rect(&ui, "0 entries").bottom() > status_top);

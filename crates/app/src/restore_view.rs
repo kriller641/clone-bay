@@ -2,10 +2,10 @@
 
 use eframe::egui;
 
-use crate::list_model::screen_title;
+use crate::list_model::{capitalise, screen_title};
 use crate::restore_flow::{backup_label, RestoreFlow};
 use crate::widgets::Request;
-use crate::widgets::{eve_closed_box, footer, primary_button, problem_line, section};
+use crate::widgets::{footer, footer_row, primary_button, problem_line, save_messages, section};
 
 /// The heading of the screen: which file this is.
 pub fn title(flow: &RestoreFlow) -> String {
@@ -27,24 +27,22 @@ pub fn draw(ui: &mut egui::Ui, flow: &mut RestoreFlow) -> Request {
     // bottom of the window (see `footer`).
     footer(ui, |ui| {
         problem_line(ui, flow.problem.as_deref());
-        if let Some(folder) = &flow.saving.saved_to {
-            ui.label(format!(
-                "Restored. What the file held before was backed up in {}",
-                folder.display()
-            ));
+        if let Some(notice) = &flow.notice {
+            ui.label(format!("{}.", capitalise(notice)));
         }
-        if flow.saving.needs_eve_confirmation {
-            eve_closed_box(ui, &mut flow.saving.eve_closed_confirmed);
-        }
-        ui.horizontal(|ui| {
+        let restored = flow.restored_text();
+        save_messages(ui, &mut flow.saving, restored, None);
+        footer_row(ui, |ui| {
             if flow.busy() {
                 ui.spinner();
                 ui.label("Restoring");
                 return;
             }
+            let enabled = flow.can_restore();
             if ui
-                .add_enabled(flow.can_restore(), primary_button("Restore this backup"))
+                .add_enabled(enabled, primary_button("Restore this backup", enabled))
                 .on_hover_text("Backs up what the file holds now first")
+                .on_disabled_hover_text(flow.why_not())
                 .clicked()
             {
                 flow.restore();
@@ -67,8 +65,12 @@ pub fn draw(ui: &mut egui::Ui, flow: &mut RestoreFlow) -> Request {
                 }
                 for (index, backup) in flow.backups.iter().enumerate() {
                     let chosen = flow.selected == Some(index);
+                    let mut label = backup_label(backup);
+                    if flow.same_as_now(index) {
+                        label.push_str("  same as now");
+                    }
                     let row = ui
-                        .selectable_label(chosen, backup_label(backup))
+                        .selectable_label(chosen, label)
                         .on_hover_text(backup.path.display().to_string());
                     if row.clicked() {
                         picked = Some(index);

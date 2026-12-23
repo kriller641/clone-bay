@@ -5,6 +5,7 @@ use clone_bay_core::tab_order::TabLayout;
 use eframe::egui;
 
 use crate::list_model::screen_title;
+use crate::saving::BACKED_UP_DETAIL;
 use crate::tab_flow::TabFlow;
 use crate::widgets::Request;
 use crate::widgets::{footer, problem_line, save_buttons, save_messages, section, SaveButton};
@@ -73,7 +74,8 @@ pub fn draw(ui: &mut egui::Ui, flow: &mut TabFlow) -> Request {
     // bottom of the window (see `footer`).
     footer(ui, |ui| {
         problem_line(ui, flow.problem.as_deref());
-        save_messages(ui, &mut flow.saving);
+        let saved = flow.saving.saved_text();
+        save_messages(ui, &mut flow.saving, saved, Some(BACKED_UP_DETAIL));
         let unsaved = flow.is_dirty().then(|| "New order not saved".to_owned());
         match save_buttons(ui, flow.busy(), flow.can_save(), flow.is_dirty(), unsaved) {
             Some(SaveButton::Save) => flow.save(),

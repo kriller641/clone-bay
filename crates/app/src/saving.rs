@@ -46,6 +46,12 @@ pub trait SaveError: Display + Send + 'static {
     /// Whether it was refused because nobody could tell if EVE is running,
     /// so the user has to vouch that it is closed.
     fn eve_unknown(&self) -> bool;
+
+    /// Whether it was refused only because the file is already as asked, so
+    /// nothing is wrong.
+    fn nothing_to_do(&self) -> bool {
+        false
+    }
 }
 
 impl SaveError for EditError {
@@ -63,6 +69,10 @@ impl SaveError for FormationError {
 impl SaveError for RestoreError {
     fn eve_unknown(&self) -> bool {
         *self == RestoreError::EveUnknown
+    }
+
+    fn nothing_to_do(&self) -> bool {
+        *self == RestoreError::AlreadyHolds
     }
 }
 
@@ -84,6 +94,11 @@ pub struct SaveContext<'a> {
 pub struct Saving<E> {
     /// Where the original went after the last successful save.
     pub saved_to: Option<PathBuf>,
+    /// Why that folder couldn't be opened, if it couldn't.
+    pub folder_problem: Option<String>,
+    /// Whether the last save was refused only because the file was already
+    /// as asked.
+    pub nothing_to_do: bool,
     /// Set when it couldn't be checked whether EVE is running, so the user
     /// has to vouch for it.
     pub needs_eve_confirmation: bool,
@@ -99,6 +114,8 @@ impl<E: SaveError> Saving<E> {
     pub fn new(services: Services, wake: Wake) -> Self {
         Self {
             saved_to: None,
+            folder_problem: None,
+            nothing_to_do: false,
             needs_eve_confirmation: false,
             eve_closed_confirmed: false,
             changed_file: false,
@@ -113,6 +130,17 @@ impl<E: SaveError> Saving<E> {
         self.saved_to
             .as_ref()
             .map(|folder| format!("Saved. {}", backed_up_text(folder, 1)))
+    }
+
+    /// Opens the folder the original went to after the last save, in the
+    /// system's file manager.
+    pub fn show_backup_folder(&mut self) {
+        let Some(folder) = &self.saved_to else {
+            return;
+        };
+        self.folder_problem = (self.services.show_folder)(folder)
+            .err()
+            .map(|error| format!("couldn't open the folder: {error}"));
     }
 
     /// Whether a save is running, during which the screen can't be left.
@@ -145,6 +173,8 @@ impl<E: SaveError> Saving<E> {
         let (sender, receiver) = mpsc::channel();
         self.pending = Some(receiver);
         self.saved_to = None;
+        self.folder_problem = None;
+        self.nothing_to_do = false;
         thread::spawn(move || {
             let result = save(SaveContext {
                 eve: (services.eve_status)(),
@@ -186,6 +216,7 @@ impl<E: SaveError> Saving<E> {
                 // The tick vouched for one attempt only. Whatever stopped
                 // it, the next save has to be vouched for again.
                 self.eve_closed_confirmed = false;
+                self.nothing_to_do = error.nothing_to_do();
                 if error.eve_unknown() {
                     self.needs_eve_confirmation = true;
                 }

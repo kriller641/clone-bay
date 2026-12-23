@@ -117,6 +117,20 @@ pub fn eve_status() -> EveStatus {
     }
 }
 
+/// Whether an EVE client seems to be running, for telling the user early.
+/// Never use it to decide whether to write: that is [`eve_status`]'s job.
+///
+/// It asks only for the client's own process, which takes the system a
+/// third of the time a full listing does.
+pub fn eve_status_hint() -> EveStatus {
+    match client_list() {
+        // With no client the listing is one line saying nothing matched, in
+        // the system's language, which doesn't name the process.
+        Some(list) => status_from_process_list(&list),
+        None => EveStatus::Unknown,
+    }
+}
+
 /// Reads the answer out of a process listing. An empty listing means the
 /// listing itself failed: there is always at least one process.
 pub fn status_from_process_list(list: &str) -> EveStatus {
@@ -132,6 +146,19 @@ pub fn status_from_process_list(list: &str) -> EveStatus {
 /// The names of all running processes, or `None` if they can't be listed.
 #[cfg(windows)]
 fn process_list() -> Option<String> {
+    tasklist(&[])
+}
+
+/// The running EVE clients, or `None` if they can't be listed.
+#[cfg(windows)]
+fn client_list() -> Option<String> {
+    tasklist(&["/FI", &format!("IMAGENAME eq {CLIENT_PROCESS}.exe")])
+}
+
+/// The running processes that pass `filter`, or `None` if they can't be
+/// listed.
+#[cfg(windows)]
+fn tasklist(filter: &[&str]) -> Option<String> {
     use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
 
@@ -144,6 +171,7 @@ fn process_list() -> Option<String> {
         .filter(|path| path.is_file())?;
     let output = Command::new(tasklist)
         .args(["/FO", "CSV", "/NH"])
+        .args(filter)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .creation_flags(CREATE_NO_WINDOW)
@@ -153,6 +181,12 @@ fn process_list() -> Option<String> {
         .status
         .success()
         .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// The running EVE clients: here there is no quicker way than all of them.
+#[cfg(not(windows))]
+fn client_list() -> Option<String> {
+    process_list()
 }
 
 #[cfg(not(windows))]
@@ -351,6 +385,32 @@ mod tests {
     fn an_empty_listing_means_the_check_failed() {
         assert_eq!(status_from_process_list(""), EveStatus::Unknown);
         assert_eq!(status_from_process_list(" \r\n"), EveStatus::Unknown);
+    }
+
+    #[test]
+    fn a_filtered_listing_with_no_match_means_not_running_in_any_language() {
+        for nothing in [
+            "INFO: No tasks are running which match the specified criteria.\r\n",
+            "INFORMATION: Es werden keine Aufgaben mit den angegebenen Kriterien ausgef\u{fffd}hrt.\r\n",
+        ] {
+            assert_eq!(status_from_process_list(nothing), EveStatus::NotRunning);
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_real_filtered_listing_answers_and_a_failed_one_is_told_apart() {
+        // Whatever is running, it is a real answer.
+        assert_ne!(eve_status_hint(), EveStatus::Unknown);
+        // Only processes that pass the filter are listed: not this test.
+        let clients = client_list().unwrap();
+        assert!(!clients.contains("clone_bay_core"), "{clients}");
+        // Either a client's row or the sentence saying there is none.
+        assert!(clients.trim().contains(' '), "{clients}");
+        // Some process always matches this one.
+        let system = tasklist(&["/FI", "IMAGENAME eq tasklist.exe"]).unwrap();
+        assert!(system.contains("tasklist.exe"), "{system}");
+        assert_eq!(tasklist(&["/FI", "NOT A FILTER"]), None);
     }
 
     #[cfg(windows)]

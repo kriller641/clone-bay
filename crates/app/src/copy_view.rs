@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::time::SystemTime;
 
-use clone_bay_core::copy::{Action, CopyPlan, CopyReport, Outcome};
+use clone_bay_core::copy::{is_harmless_skip, Action, CopyPlan, CopyReport, Outcome};
 use clone_bay_core::discovery::{file_name, FileKind};
 use eframe::egui;
 use egui_extras::{Column, TableBuilder};
@@ -13,17 +13,22 @@ use crate::copy_flow::{
 };
 use crate::list_keys::{self, List};
 use crate::list_model::screen_title;
-use crate::list_model::{counted, format_age, format_size, kind_label, SortColumn};
+use crate::list_model::{counted, format_age, format_size, kind_label, no_name_text, SortColumn};
 use crate::saving::{backed_up_text, BACKED_UP_DETAIL};
 use crate::theme::{self, ROW_HEIGHT};
 use crate::widgets::Request;
 use crate::widgets::{
-    eve_closed_box, footer, marker, named, note, primary_button, problem_line, row_tick,
-    sort_header, steps,
+    backup_folder_button, eve_closed_box, footer, footer_row, marker, named, note, primary_button,
+    problem_line, row_tick, sort_header, steps, success_line,
 };
 
 /// The steps of a copy, as shown at the top of every copy screen.
 const STEPS: [&str; 3] = ["Choose", "Review", "Done"];
+
+/// Where an account is given a label: not here.
+const LABEL_WHERE: &str =
+    "To give this account a label, go back to the file list, select it and type one beside the \
+     list.";
 
 /// Shown on the review when the copy won't pass on the tab the source's
 /// overview was left on.
@@ -122,7 +127,7 @@ pub fn draw(ui: &mut egui::Ui, flow: &mut CopyFlow) -> Request {
                 if offer {
                     ui.label(go_on_note(flow.source.kind));
                 }
-                ui.horizontal(|ui| {
+                footer_row(ui, |ui| {
                     if ui.button("Back to the file list").clicked() {
                         request = Request::Close;
                     }
@@ -183,7 +188,10 @@ fn picking(ui: &mut egui::Ui, flow: &mut CopyFlow) -> Request {
     // window (see `footer`).
     footer(ui, |ui| {
         ui.horizontal(|ui| {
-            let check = ui.add_enabled(flow.can_check(), primary_button("Check files"));
+            let check = ui.add_enabled(
+                flow.can_check(),
+                primary_button("Check files", flow.can_check()),
+            );
             if check
                 .on_hover_text("Looks at each file and shows what would happen. Changes nothing.")
                 .clicked()
@@ -324,6 +332,7 @@ fn target_rows(
     const SALT: &str = "targets";
     let now = SystemTime::now();
     let (candidates, sort) = (&flow.candidates, flow.sort);
+    let looking_up = flow.looking_up_names;
     let keyboard_row = flow.keyboard_row(visible);
     let mut clicked_header = None;
     let mut toggled = None;
@@ -346,10 +355,16 @@ fn target_rows(
         .min_scrolled_height(0.0)
         .animate_scrolling(false)
         .column(Column::exact(22.0))
-        .column(Column::initial(170.0).at_least(80.0).clip(true))
+        // The name gets whatever the others leave, as in the file list.
+        .column(
+            Column::remainder()
+                .at_least(120.0)
+                .clip(true)
+                .resizable(false),
+        )
         .column(Column::auto().at_least(100.0))
         .column(Column::auto().at_least(70.0))
-        .column(Column::remainder().at_least(110.0).clip(true));
+        .column(Column::auto().at_least(110.0));
     if let Some(row) = scroll_to {
         table = table.scroll_to_row(row, None);
     }
@@ -385,13 +400,14 @@ fn target_rows(
                     match (&candidate.name, candidate.entry.kind) {
                         (Some(name), _) if usable => ui.strong(name),
                         (Some(name), _) => ui.weak(name),
-                        (None, FileKind::Account) => ui.weak("no label"),
-                        (None, FileKind::Character) => ui.label(""),
+                        (None, FileKind::Account) => ui
+                            .weak(no_name_text(FileKind::Account, looking_up))
+                            .on_hover_text(LABEL_WHERE),
+                        (None, kind) => ui.weak(no_name_text(kind, looking_up)),
                     };
                     if let Some(reason) = &candidate.unusable {
                         let text = egui::RichText::new("Can't use").color(theme::PROBLEM);
-                        marker(ui, theme::PROBLEM, text)
-                            .on_hover_text(format!("Can't be used: {reason}"));
+                        marker(ui, theme::PROBLEM, text).on_hover_text(reason);
                     }
                 });
                 table_row.col(|ui| {
@@ -460,6 +476,23 @@ fn describe(candidate: &Candidate) -> String {
     }
 }
 
+/// Whether a file was skipped for a reason the user should look at.
+fn skipped_for_a_reason(report: &CopyReport) -> bool {
+    report.outcomes.iter().any(
+        |(_, outcome)| matches!(outcome, Outcome::Skipped(reason) if !is_harmless_skip(reason)),
+    )
+}
+
+/// The colour of a line about a skipped file: a warning, unless the file is
+/// already as the user wants it.
+fn skip_colour(ui: &egui::Ui, reason: &str) -> egui::Color32 {
+    if is_harmless_skip(reason) {
+        ui.visuals().weak_text_color()
+    } else {
+        ui.visuals().warn_fg_color
+    }
+}
+
 /// The targets of a plan by their place in it, in the order the review lists
 /// them: those that will be overwritten, then those that will be skipped.
 pub fn review_rows(plan: &CopyPlan) -> Vec<usize> {
@@ -516,8 +549,8 @@ fn reviewing(ui: &mut egui::Ui, flow: &mut CopyFlow) -> Request {
         if flow.needs_eve_confirmation {
             eve_closed_box(ui, &mut flow.eve_closed_confirmed);
         }
-        ui.horizontal(|ui| {
-            let copy = ui.add_enabled(flow.can_copy(), primary_button("Copy now"));
+        footer_row(ui, |ui| {
+            let copy = ui.add_enabled(flow.can_copy(), primary_button("Copy now", flow.can_copy()));
             if copy.clicked() {
                 flow.start_copy();
             }
@@ -555,8 +588,8 @@ fn reviewing(ui: &mut egui::Ui, flow: &mut CopyFlow) -> Request {
             for (place, index) in review_rows(plan).into_iter().enumerate() {
                 let target = &plan.targets[index];
                 let mut text = egui::RichText::new(action_text(&target.action, plan.kind));
-                if matches!(target.action, Action::Skip { .. }) {
-                    text = text.color(ui.visuals().warn_fg_color);
+                if let Action::Skip { reason } = &target.action {
+                    text = text.color(skip_colour(ui, reason));
                 }
                 file_row(ui, place, &flow.title_of(&target.path), &target.path, text);
             }
@@ -580,8 +613,14 @@ fn done(
 ) -> bool {
     if report.failed() > 0 {
         ui.colored_label(ui.visuals().error_fg_color, result_headline(report));
+    } else if skipped_for_a_reason(report) {
+        // Some of what was asked for wasn't done, so no plain success.
+        ui.horizontal_wrapped(|ui| {
+            let text = egui::RichText::new(result_headline(report)).color(theme::WARNING);
+            marker(ui, theme::WARNING, text);
+        });
     } else {
-        ui.strong(result_headline(report));
+        success_line(ui, &result_headline(report), None, |_| {});
     }
     let backed_up = report
         .outcomes
@@ -590,10 +629,7 @@ fn done(
         .count();
     ui.label(backed_up_text(&report.backup_dir, backed_up))
         .on_hover_text(BACKED_UP_DETAIL);
-    let open = ui
-        .button("Open the backup folder")
-        .on_hover_text("Shows the folder in File Explorer")
-        .clicked();
+    let open = backup_folder_button(ui);
     ui.weak("To undo a file: select it in the file list and choose \"Restore from a backup\".");
     ui.add_space(6.0);
     // The headline is the summary, and only the files that were not copied
@@ -613,7 +649,7 @@ fn done(
         let text = egui::RichText::new(outcome_text(outcome));
         let text = match outcome {
             Outcome::Written => text,
-            Outcome::Skipped(_) => text.color(ui.visuals().warn_fg_color),
+            Outcome::Skipped(reason) => text.color(skip_colour(ui, reason)),
             Outcome::Failed(_) => text.color(ui.visuals().error_fg_color),
         };
         file_row(ui, place, &title_of(path), path, text);
@@ -702,6 +738,38 @@ mod tests {
         harness.get_by_label("Copied to 2 files.");
         harness.get_by_label("Every file was copied onto.");
         assert!(harness.query_by_label("core_user_0.dat").is_none());
+    }
+
+    #[test]
+    fn the_result_is_only_plain_success_when_nothing_needs_a_look() {
+        let harmless = Outcome::Skipped("it already has these settings".into());
+        let read_only = Outcome::Skipped("the file is read-only".into());
+        for (outcomes, says, colour) in [
+            (
+                vec![Outcome::Written, harmless.clone()],
+                "Copied to 1 file. 1 file skipped.",
+                theme::OK,
+            ),
+            (
+                vec![Outcome::Written, harmless, read_only],
+                "Copied to 1 file. 2 files skipped.",
+                theme::WARNING,
+            ),
+        ] {
+            let report = report(&outcomes);
+            let harness = Harness::new_ui(|ui| {
+                done(ui, &report, &|_| String::new(), &mut false);
+            });
+            harness.get_by_label(says);
+            let shapes = harness.output().shapes.iter();
+            let dots: Vec<_> = shapes
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Circle(dot) => Some(dot.fill),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(dots, [colour], "{says}");
+        }
     }
 
     #[test]

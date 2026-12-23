@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use clone_bay_core::copy::{execute_copy, plan_copy};
 use clone_bay_core::platform::EveStatus;
-use clone_bay_core::restore::{list_backups, restore, Backup, RestoreError};
+use clone_bay_core::restore::{holds_the_same, list_backups, restore, Backup, RestoreError};
 use clone_bay_core::safe_write::{BackupSession, Fingerprint, WriteError};
 use clone_bay_marshal::{encode, Value};
 
@@ -349,6 +349,24 @@ fn a_damaged_backup_is_never_restored() {
         "{error:?}"
     );
     assert!(error.to_string().ends_with("so nothing was restored"));
+}
+
+#[test]
+fn a_backup_is_the_same_only_when_it_holds_exactly_what_the_file_holds() {
+    let (dir, file) = profile(&settings(1));
+    let same = backup_in(
+        dir.path(),
+        "clone-bay-backups/20261001-100000",
+        &settings(1),
+    );
+    let backup = the_one(&file);
+    let now = Fingerprint::of(&fs::read(&file).unwrap());
+    assert!(holds_the_same(&backup, now));
+    // Just as large, but not the same.
+    fs::write(&same, settings(2)).unwrap();
+    assert!(!holds_the_same(&backup, now));
+    fs::remove_file(&same).unwrap();
+    assert!(!holds_the_same(&backup, now));
 }
 
 #[test]

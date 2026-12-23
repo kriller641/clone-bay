@@ -6,7 +6,7 @@ use eframe::egui;
 use crate::list_keys::List;
 use crate::list_model::capitalise;
 use crate::list_model::{Sort, SortColumn};
-use crate::saving::{SaveError, Saving, BACKED_UP_DETAIL};
+use crate::saving::{SaveError, Saving};
 use crate::theme;
 
 /// What the user asked for on a screen's frame that the caller has to act on.
@@ -22,8 +22,13 @@ pub fn panel_frame(ui: &egui::Ui) -> egui::Frame {
     egui::Frame::side_top_panel(ui.style()).fill(theme::PANEL)
 }
 
-/// The one button on a screen that moves the user forward.
-pub fn primary_button(text: &str) -> egui::Button<'_> {
+/// The one button on a screen that moves the user forward. One that can't be
+/// pressed is as plain a grey as any other button, so it neither draws the
+/// eye nor is dark text on a faded fill.
+pub fn primary_button(text: &str, enabled: bool) -> egui::Button<'_> {
+    if !enabled {
+        return egui::Button::new(text);
+    }
     let text = egui::RichText::new(text).color(theme::ON_ACCENT).strong();
     egui::Button::new(text).fill(theme::ACCENT)
 }
@@ -43,6 +48,20 @@ pub fn marker(
 pub fn dot(ui: &mut egui::Ui, colour: egui::Color32) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
     ui.painter().circle_filled(rect.center(), 3.5, colour);
+}
+
+/// Draws `contents` with widget IDs that depend only on `name`. Otherwise
+/// egui numbers widgets in the order they are drawn, so a message appearing
+/// above a box would make it a different box, and take the keyboard away
+/// from it. Use it for whatever comes below something that comes and goes.
+pub fn steady<R>(
+    ui: &mut egui::Ui,
+    name: impl std::hash::Hash + std::fmt::Debug,
+    contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    let id = egui::Id::new(("steady", ui.id(), name));
+    ui.scope_builder(egui::UiBuilder::new().id(id), contents)
+        .inner
 }
 
 /// A tinted band across the screen holding something the user should read.
@@ -70,16 +89,56 @@ pub fn problem_line(ui: &mut egui::Ui, problem: Option<&str>) {
 /// The box the user ticks to vouch that EVE is closed, when the app couldn't
 /// check for itself.
 pub fn eve_closed_box(ui: &mut egui::Ui, confirmed: &mut bool) {
-    note(ui, theme::CAUTION, |ui| {
-        ui.checkbox(confirmed, "I have closed every EVE client");
+    steady(ui, "eve closed", |ui| {
+        note(ui, theme::CAUTION, |ui| {
+            ui.checkbox(confirmed, "I have closed every EVE client");
+        });
     });
 }
 
-/// What a screen that saves one file shows above its buttons: where the last
-/// save put the original, and the "EVE is closed" box when it is needed.
-pub fn save_messages<E: SaveError>(ui: &mut egui::Ui, saving: &mut Saving<E>) {
-    if let Some(saved) = saving.saved_text() {
-        ui.label(saved).on_hover_text(BACKED_UP_DETAIL);
+/// That something worked: a green dot and green text, and then whatever
+/// `after` adds to the line. Said the same way after a save, a restore and a
+/// copy.
+pub fn success_line(
+    ui: &mut egui::Ui,
+    text: &str,
+    hover: Option<&str>,
+    after: impl FnOnce(&mut egui::Ui),
+) {
+    ui.horizontal_wrapped(|ui| {
+        let text = egui::RichText::new(text).color(theme::OK);
+        let shown = marker(ui, theme::OK, text);
+        if let Some(hover) = hover {
+            shown.on_hover_text(hover);
+        }
+        after(ui);
+    });
+}
+
+/// The button that opens the folder the last backups went to. Returns
+/// whether it was pressed.
+pub fn backup_folder_button(ui: &mut egui::Ui) -> bool {
+    ui.button("Open the backup folder")
+        .on_hover_text("Shows the folder in File Explorer")
+        .clicked()
+}
+
+/// What a screen that changes one file shows above its buttons: that it
+/// worked, with where the original went (`saved`, with `hover` as its
+/// tooltip), and the "EVE is closed" box when it is needed.
+pub fn save_messages<E: SaveError>(
+    ui: &mut egui::Ui,
+    saving: &mut Saving<E>,
+    saved: Option<String>,
+    hover: Option<&str>,
+) {
+    if let Some(saved) = saved {
+        let mut open = false;
+        success_line(ui, &saved, hover, |ui| open = backup_folder_button(ui));
+        if open {
+            saving.show_backup_folder();
+        }
+        problem_line(ui, saving.folder_problem.as_deref());
     }
     if saving.needs_eve_confirmation {
         eve_closed_box(ui, &mut saving.eve_closed_confirmed);
@@ -105,14 +164,14 @@ pub fn save_buttons(
     unsaved: Option<String>,
 ) -> Option<SaveButton> {
     let mut pressed = None;
-    ui.horizontal(|ui| {
+    footer_row(ui, |ui| {
         if busy {
             ui.spinner();
             ui.label("Saving");
             return;
         }
         if ui
-            .add_enabled(can_save, primary_button("Save changes"))
+            .add_enabled(can_save, primary_button("Save changes", can_save))
             .on_hover_text("Backs the file up first")
             .clicked()
         {
@@ -132,6 +191,12 @@ pub fn save_buttons(
         }
     });
     pressed
+}
+
+/// The row of buttons at the bottom of a [`footer`], below messages that
+/// come and go.
+pub fn footer_row(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui)) {
+    steady(ui, "footer row", |ui| ui.horizontal(contents));
 }
 
 /// The band along the bottom of a screen that holds its messages and
@@ -403,6 +468,75 @@ mod tests {
         assert_eq!(current(2), [false, true, false]);
         assert_eq!(current(3), [false, false, true]);
         assert_eq!(step_labels(&["Only"], 1), [("1 Only".to_owned(), true)]);
+    }
+
+    #[test]
+    fn a_button_that_cant_be_pressed_has_no_accent_colour() {
+        // Every fill drawn for the button, whatever its shade.
+        let fills = |enabled: bool, primary: bool| -> Vec<egui::Color32> {
+            let mut harness = Harness::new_ui(move |ui| {
+                let button = if primary {
+                    primary_button("Go", enabled)
+                } else {
+                    egui::Button::new("Go")
+                };
+                ui.add_enabled(enabled, button);
+            });
+            theme::apply(&harness.ctx);
+            harness.run();
+            let shapes = &harness.output().shapes;
+            shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(rect) => Some(rect.fill),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert!(fills(true, true).contains(&theme::ACCENT));
+        assert_ne!(fills(true, true), fills(true, false));
+        assert_eq!(fills(false, true), fills(false, false));
+    }
+
+    #[test]
+    fn success_is_green_and_marked_by_more_than_its_colour() {
+        let harness = Harness::new_ui(|ui| {
+            success_line(ui, "Saved.", None, |ui| {
+                ui.label("after");
+            });
+        });
+        harness.get_by_label("Saved.");
+        harness.get_by_label("after");
+        let shapes = &harness.output().shapes;
+        assert!(shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::Shape::Circle(dot) if dot.fill == theme::OK)
+        }));
+        assert!(shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::Shape::Text(text)
+                if text.galley.job.sections.iter().any(|s| s.format.color == theme::OK))
+        }));
+    }
+
+    #[test]
+    fn a_box_below_a_message_keeps_the_keyboard_when_the_message_comes_and_goes() {
+        let mut harness = Harness::new_ui_state(
+            |ui, (message, text): &mut (Option<&str>, String)| {
+                problem_line(ui, *message);
+                footer_row(ui, |ui| {
+                    ui.text_edit_singleline(text);
+                });
+            },
+            (None, String::new()),
+        );
+        let role = egui::accesskit::Role::TextInput;
+        harness.get_by_role(role).focus();
+        harness.run();
+        assert!(harness.get_by_role(role).is_focused());
+        for message in [Some("something is wrong"), None] {
+            harness.state_mut().0 = message;
+            harness.run();
+            assert!(harness.get_by_role(role).is_focused(), "{message:?}");
+        }
     }
 
     #[test]

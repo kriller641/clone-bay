@@ -55,6 +55,15 @@ pub enum Action {
     Skip { reason: String },
 }
 
+/// Why a file that already holds everything chosen is skipped.
+const ALREADY_THE_SAME: &str = "it already has these settings";
+
+/// Whether a file skipped for `reason` is just as the user wanted it, so
+/// there is nothing for them to look into.
+pub fn is_harmless_skip(reason: &str) -> bool {
+    reason == ALREADY_THE_SAME
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TargetPlan {
     pub path: PathBuf,
@@ -295,7 +304,7 @@ impl CopyPlan {
         let (source, kind) = (&self.source_root, self.kind);
         let built = build_selected(source, &target.value, kind, selection).map_err(explain)?;
         if same_settings(&built, &target.value, kind).map_err(explain)? {
-            return Err("it already has these settings".to_owned());
+            return Err(ALREADY_THE_SAME.to_owned());
         }
         let data = encode(&built, target.had_checksum).map_err(|e| e.to_string())?;
         verify_selected(&data, source, &target.value, kind, selection).map_err(explain)?;

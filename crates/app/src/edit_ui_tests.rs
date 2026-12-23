@@ -202,6 +202,7 @@ fn a_changed_switch_is_saved_with_a_backup() {
         )
         .as_str(),
     );
+    ui.get_by_label("Open the backup folder");
     assert_eq!(fs::read(backup.join("core_user_1.dat")).unwrap(), before);
     let kind = FileKind::Account;
     assert_eq!(
@@ -737,15 +738,19 @@ fn orbit_row(ui: &Ui) -> (usize, crate::edit_flow::Row) {
 fn a_ship_picked_from_the_built_in_list_starts_at_500_metres() {
     let dir = profile();
     let mut ui = edit_screen(dir.path(), EveStatus::NotRunning, "2");
-    // Nothing is offered until something is typed.
+    // Nothing is offered until something is typed, and nothing speaks of
+    // ships "below" until there are some.
     assert!(!shows(&ui, "Machariel"));
+    let first = "Type part of a ship's name to add it";
+    let hint = "Pick a ship below to add it at 500 m, then change the distance";
+    assert!(ui.query_all_by_label(first).next().is_some());
+    assert!(ui.query_all_by_label(hint).next().is_none());
     let (index, _) = orbit_row(&ui);
     flow_mut(&mut ui).rows[index].add_input = "machar".to_owned();
     settle(&mut ui);
     // How to add one is shown beside the box without hovering, never as a
     // tooltip that would cover the ships offered.
-    let hint = "Pick a ship below to add it at 500 m, then change the distance";
-    assert!(ui.query_all_by_label(hint).next().is_some());
+    assert_eq!(ui.query_all_by_label(hint).count(), 1);
     click(&mut ui, "Machariel");
 
     let (_, row) = orbit_row(&ui);
@@ -774,6 +779,22 @@ fn a_ship_picked_from_the_built_in_list_starts_at_500_metres() {
         panic!("not stored");
     };
     assert!(entries.contains(&(17_738, 500)), "{entries:?}");
+}
+
+#[test]
+fn a_distance_list_explains_its_limits_and_says_when_it_is_empty() {
+    let dir = profile();
+    let mut ui = edit_screen(dir.path(), EveStatus::NotRunning, "2");
+    let kept = "500 m to 1000 km. Lower distances already in the file are kept.";
+    assert_eq!(ui.query_all_by_label(kept).count(), 2);
+    // Nothing is lower than the least warp distance.
+    ui.get_by_label("0 m to 100 km");
+
+    let empty_before = ui.query_all_by_label("None yet.").count();
+    let (index, _) = orbit_row(&ui);
+    flow_mut(&mut ui).rows[index].draft = Some(Content::Distances(Vec::new()));
+    settle(&mut ui);
+    assert_eq!(ui.query_all_by_label("None yet.").count(), empty_before + 1);
 }
 
 #[test]
@@ -1058,7 +1079,7 @@ fn every_avoided_system_can_be_removed_at_once() {
     let mut ui = pilot_screen(dir.path());
     click(&mut ui, "Remove all systems");
     ui.get_by_label("Systems to avoid (0 systems)");
-    ui.get_by_label("none; systems are added in the game");
+    ui.get_by_label("None yet. Systems are added in the game.");
     assert!(!shows(&ui, "Remove system"));
     assert!(!shows(&ui, "Remove all systems"));
 
@@ -1100,7 +1121,7 @@ fn a_character_with_no_autopilot_settings_stored_has_nothing_to_remove() {
     let dir = profile();
     let ui = edit_screen(dir.path(), EveStatus::NotRunning, "2");
     ui.get_by_label("Systems to avoid (0 systems)");
-    ui.get_by_label("none; systems are added in the game");
+    ui.get_by_label("None yet. Systems are added in the game.");
     assert!(!shows(&ui, "Remove all systems"));
     assert!(flow(&ui).changes().is_empty());
 }
@@ -1473,16 +1494,16 @@ fn leaving_with_changes_not_saved_asks_first() {
 
     // Esc asks; Esc again means stay, keeping the change.
     press_esc(&mut ui);
-    ui.get_by_label("Leave without saving?");
+    ui.get_by_label("Save your changes before leaving?");
     assert!(ui.state().state.edit().is_some());
     press_esc(&mut ui);
-    assert!(!shows(&ui, "Leave without saving?"));
+    assert!(!shows(&ui, "Save your changes before leaving?"));
     assert!(flow(&ui).is_dirty());
 
     // The button asks too; "Keep editing" stays.
     click(&mut ui, "Back to the file list");
     click(&mut ui, "Keep editing");
-    assert!(!shows(&ui, "Leave without saving?"));
+    assert!(!shows(&ui, "Save your changes before leaving?"));
     assert!(flow(&ui).is_dirty());
 
     // The mouse's back button asks; leaving loses the change.
@@ -1496,6 +1517,128 @@ fn leaving_with_changes_not_saved_asks_first() {
     );
 }
 
+/// The edit screen on account 1 with one change, and the leave question open.
+fn asked_to_leave(dir: &Path, services: Services) -> Ui {
+    let mut ui = harness_with(dir, services);
+    click(&mut ui, "1");
+    click(&mut ui, "Edit settings");
+    click(&mut ui, "Camera shake");
+    click(&mut ui, "Back to the file list");
+    ui
+}
+
+fn not_saving(ui: &mut Ui) {
+    wait_until(ui, |app| app.state.edit().is_none_or(|flow| !flow.busy()));
+}
+
+#[test]
+fn save_and_leave_saves_and_then_leaves() {
+    let dir = profile();
+    let file = dir.path().join("core_user_1.dat");
+    let before = fs::read(&file).unwrap();
+    let gate = EveGate::default();
+    let held = Services {
+        eve_status: gate.eve_status(),
+        ..services(EveStatus::NotRunning)
+    };
+    let mut ui = asked_to_leave(dir.path(), held);
+    click(&mut ui, "Save and leave");
+    // Not before the save has worked.
+    assert!(flow(&ui).busy());
+    assert!(ui.state().state.leave_prompt.is_none());
+    gate.open();
+    not_saving(&mut ui);
+    assert!(ui.state().state.edit().is_none());
+    assert_ne!(fs::read(&file).unwrap(), before);
+    assert_eq!(
+        fs::read(dir.path().join("clone-bay-backups/T/core_user_1.dat")).unwrap(),
+        before
+    );
+}
+
+#[test]
+fn save_and_leave_stays_with_the_changes_when_the_save_is_refused() {
+    let dir = profile();
+    let file = dir.path().join("core_user_1.dat");
+    let before = fs::read(&file).unwrap();
+    let mut ui = asked_to_leave(dir.path(), services(EveStatus::Running));
+    click(&mut ui, "Save and leave");
+    not_saving(&mut ui);
+    assert!(flow(&ui).is_dirty());
+    let problem = flow(&ui).problem.clone().unwrap();
+    assert!(problem.starts_with("EVE is running"), "{problem}");
+    assert_eq!(fs::read(&file).unwrap(), before);
+
+    // The wish to leave went with it: a later save stays on the screen.
+    ui.state_mut().state.request_close();
+    settle(&mut ui);
+    click(&mut ui, "Keep editing");
+    assert!(flow(&ui).is_dirty());
+}
+
+#[test]
+fn a_save_after_a_refused_save_and_leave_stays_on_the_screen() {
+    let dir = profile();
+    let running = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let asked = Arc::clone(&running);
+    let changing = Services {
+        eve_status: Arc::new(move || {
+            if asked.load(std::sync::atomic::Ordering::SeqCst) {
+                EveStatus::Running
+            } else {
+                EveStatus::NotRunning
+            }
+        }),
+        ..services(EveStatus::NotRunning)
+    };
+    let mut ui = asked_to_leave(dir.path(), changing);
+    click(&mut ui, "Save and leave");
+    not_saving(&mut ui);
+    running.store(false, std::sync::atomic::Ordering::SeqCst);
+    save(&mut ui);
+    assert!(!flow(&ui).is_dirty());
+}
+
+#[test]
+fn save_and_leave_waits_for_the_user_to_vouch_that_eve_is_closed() {
+    let dir = profile();
+    let mut ui = asked_to_leave(dir.path(), services(EveStatus::Unknown));
+    click(&mut ui, "Save and leave");
+    not_saving(&mut ui);
+    // Asked again before ticking the box, the save can't even start.
+    click(&mut ui, "Back to the file list");
+    click(&mut ui, "Save and leave");
+    assert!(flow(&ui).is_dirty() && !flow(&ui).busy());
+    click(&mut ui, "I have closed every EVE client");
+    click(&mut ui, "Back to the file list");
+    click(&mut ui, "Save and leave");
+    not_saving(&mut ui);
+    assert!(ui.state().state.edit().is_none());
+}
+
+#[test]
+fn save_and_leave_closes_the_window_only_once_saved() {
+    let dir = profile();
+    let file = dir.path().join("core_user_1.dat");
+    let before = fs::read(&file).unwrap();
+    let mut ui = asked_to_leave(dir.path(), services(EveStatus::Running));
+    click(&mut ui, "Keep editing");
+    assert!(press_window_close(&mut ui));
+    click(&mut ui, "Save and leave");
+    not_saving(&mut ui);
+    assert!(!closing(&ui) && !ui.state().state.close_window);
+    assert!(flow(&ui).is_dirty());
+    drop(ui);
+
+    let mut ui = edit_screen(dir.path(), EveStatus::NotRunning, "1");
+    click(&mut ui, "Camera shake");
+    assert!(press_window_close(&mut ui));
+    click(&mut ui, "Save and leave");
+    wait_until(&mut ui, |app| app.state.close_window);
+    assert!(closing(&ui));
+    assert_ne!(fs::read(&file).unwrap(), before);
+}
+
 #[test]
 fn after_discarding_leaving_does_not_ask() {
     let dir = profile();
@@ -1504,6 +1647,42 @@ fn after_discarding_leaving_does_not_ask() {
     click(&mut ui, "Discard changes");
     press_esc(&mut ui);
     assert!(ui.state().state.edit().is_none());
+}
+
+#[test]
+fn eve_starting_or_closing_doesnt_take_the_keyboard_from_a_box() {
+    let dir = profile();
+    let eve = Arc::new(std::sync::Mutex::new(EveStatus::NotRunning));
+    let looked = Arc::clone(&eve);
+    let soon = std::time::Duration::from_millis(5);
+    let watched = Services {
+        eve_hint: Some(crate::services::EveHint {
+            status: Arc::new(move || *looked.lock().unwrap()),
+            every: soon,
+            every_in_background: soon,
+        }),
+        ..services(EveStatus::NotRunning)
+    };
+    let mut ui = harness_with(dir.path(), watched);
+    click(&mut ui, "2");
+    click(&mut ui, "Edit settings");
+    // The first "Add ship" box: the text, then the box named after it.
+    let (index, _) = orbit_row(&ui);
+    let caption = ui.query_all_by_label("Add ship").next().unwrap().rect();
+    click_at(&mut ui, caption.left_center() + egui::vec2(120.0, 0.0));
+    let focused = |ui: &Ui| ui.ctx.memory(|memory| memory.focused());
+    let typing_in = focused(&ui);
+    assert!(typing_in.is_some());
+    ui.event(egui::Event::Text("ra".to_owned()));
+    for status in [EveStatus::Running, EveStatus::NotRunning] {
+        *eve.lock().unwrap() = status;
+        let runs = status == EveStatus::Running;
+        wait_until(&mut ui, |app| app.state.eve_seems_to_run() == runs);
+        assert_eq!(focused(&ui), typing_in, "{status:?}");
+    }
+    ui.event(egui::Event::Text("v".to_owned()));
+    settle(&mut ui);
+    assert_eq!(flow(&ui).rows[index].add_input, "rav");
 }
 
 #[test]
@@ -1589,7 +1768,7 @@ fn closing_the_window_with_changes_not_saved_asks_first() {
 
     click(&mut ui, "Camera shake");
     assert!(press_window_close(&mut ui), "kept open to ask");
-    ui.get_by_label("Close without saving?");
+    ui.get_by_label("Save your changes before closing Clone Bay?");
     click(&mut ui, "Keep editing");
     assert!(ui.state().state.leave_prompt.is_none());
     assert!(!closing(&ui));
@@ -1598,11 +1777,11 @@ fn closing_the_window_with_changes_not_saved_asks_first() {
     assert!(press_window_close(&mut ui));
     // Esc means stay, as with any question.
     press_esc(&mut ui);
-    assert!(!shows(&ui, "Close without saving?"));
+    assert!(!shows(&ui, "Save your changes before closing Clone Bay?"));
     assert!(ui.state().state.edit().is_some());
 
     assert!(press_window_close(&mut ui));
-    click(&mut ui, "Close without saving");
+    click(&mut ui, "Leave without saving");
     assert!(closing(&ui));
     // The close that follows isn't stopped.
     assert!(!press_window_close(&mut ui));
@@ -1628,7 +1807,7 @@ fn the_window_stays_open_while_a_save_runs() {
     assert!(press_window_close(&mut ui));
     ui.get_by_label("Clone Bay is still saving. Wait for it to finish, then close it.");
     // Not the unsaved-changes question: that choice can't be acted on yet.
-    assert!(!shows(&ui, "Close without saving?"));
+    assert!(!shows(&ui, "Save your changes before closing Clone Bay?"));
     click(&mut ui, "OK");
     assert!(ui.state().state.busy_notice.is_none());
     gate.open();

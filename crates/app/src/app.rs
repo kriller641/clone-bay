@@ -13,13 +13,15 @@ mod files_view;
 mod status_view;
 
 use crate::about_view;
+use crate::copy_flow::holds_line;
 use crate::copy_view;
 use crate::edit_view;
+use crate::eve_watch::Attention;
 use crate::formation_view;
 use crate::list_keys::{self, List};
 use crate::list_model::{
-    counted, display_name, format_age, format_size, kind_label, name_cell, status_label, tally,
-    KindFilter, Row, SortColumn, Status,
+    counted, display_name, format_age, format_size, kind_label, name_cell, no_name_text,
+    status_label, tally, unusable_text, KindFilter, Row, SortColumn, Status,
 };
 use crate::restore_view;
 use crate::state::{Leaving, RowAction, Screen, State};
@@ -29,8 +31,12 @@ use crate::update_flow::{Notice, UpdateFlow};
 use crate::widgets::Request;
 use crate::widgets::{
     back_requested, marker, named, note, panel_frame, primary_button, remember_typing, sort_header,
+    steady,
 };
 use crate::window_fit::WindowFit;
+
+/// Shown while EVE runs, before the user has done any work.
+const EVE_RUNNING: &str = "EVE is running. Close it before you copy, save or restore.";
 
 /// The size the window opens at, in points: width, then height. Once the
 /// screen's size is known the window is made the screen's full height (see
@@ -66,22 +72,24 @@ impl App {
     /// Asks before leaving a screen, or closing the window, while changes
     /// haven't been saved.
     fn leave_question(&mut self, ui: &mut egui::Ui, leaving: Leaving) {
-        let (title, leave) = match leaving {
-            Leaving::Screen => ("Leave without saving?", "Leave without saving"),
-            Leaving::Window => ("Close without saving?", "Close without saving"),
+        let title = match leaving {
+            Leaving::Screen => "Save your changes before leaving?",
+            Leaving::Window => "Save your changes before closing Clone Bay?",
         };
         let modal = egui::Modal::new(egui::Id::new("leave without saving")).show(ui.ctx(), |ui| {
             ui.heading(title);
             ui.add_space(4.0);
-            ui.label("Your changes haven't been saved. If you leave now they are lost.");
-            ui.label("The file stays as it is.");
+            ui.label("If you leave without saving they are lost, and the file stays as it is.");
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if ui.add(primary_button("Keep editing")).clicked() {
-                    self.state.cancel_leave();
+                if ui.add(primary_button("Save and leave", true)).clicked() {
+                    self.state.save_and_leave();
                 }
-                if ui.button(leave).clicked() {
+                if ui.button("Leave without saving").clicked() {
                     self.state.confirm_leave();
+                }
+                if ui.button("Keep editing").clicked() {
+                    self.state.cancel_leave();
                 }
             })
         });
@@ -98,7 +106,7 @@ impl App {
             ui.add_space(4.0);
             ui.label(notice);
             ui.add_space(8.0);
-            if ui.add(primary_button("OK")).clicked() {
+            if ui.add(primary_button("OK", true)).clicked() {
                 self.state.dismiss_busy_notice();
             }
         });
@@ -193,6 +201,17 @@ impl App {
     }
 }
 
+/// Says that EVE is running, if it is. It only informs: the buttons still
+/// work, and what they do checks for itself.
+fn eve_notice(ui: &mut egui::Ui, eve_runs: bool) {
+    if eve_runs {
+        note(ui, theme::CAUTION, |ui| {
+            marker(ui, theme::WARNING, EVE_RUNNING);
+        });
+        ui.add_space(6.0);
+    }
+}
+
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.draw(ui);
@@ -217,7 +236,7 @@ impl AlreadyOpen {
             ui.heading("Clone Bay is already open");
             ui.label("Switch to the window that is open, or close it before opening another.");
             ui.add_space(8.0);
-            if ui.add(primary_button("Close")).clicked() {
+            if ui.add(primary_button("Close", true)).clicked() {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
             }
         });
@@ -233,6 +252,17 @@ impl eframe::App for AlreadyOpen {
 impl App {
     /// Draws the whole window into `ui`.
     pub fn draw(&mut self, ui: &mut egui::Ui) {
+        let attention = ui.input(|input| {
+            let window = input.viewport();
+            if window.minimized == Some(true) {
+                Attention::Minimised
+            } else if window.focused == Some(false) {
+                Attention::Background
+            } else {
+                Attention::Focused
+            }
+        });
+        self.state.set_attention(attention);
         self.state.receive();
         self.fit_window(ui);
         self.handle_close(ui);
@@ -240,6 +270,9 @@ impl App {
         // Esc and the mouse's back button, on every screen but the list.
         // Read before the screen is drawn: see `back_requested`.
         let back = !matches!(self.state.screen, Screen::Files) && back_requested(ui);
+        // Nothing is changed from the About page, so there it doesn't matter.
+        let eve_runs =
+            self.state.eve_seems_to_run() && !matches!(self.state.screen, Screen::About(_));
         let State {
             screen,
             names,
@@ -252,7 +285,9 @@ impl App {
         let opened = *screens_opened;
         let mut show = |contents: &mut dyn FnMut(&mut egui::Ui) -> Request| {
             let shown = egui::CentralPanel::default().show(ui, |ui| {
-                ui.push_id(("screen", opened), |ui| contents(ui)).inner
+                eve_notice(ui, eve_runs);
+                // Not moved by the notice, or a box would lose the keyboard.
+                steady(ui, ("screen", opened), |ui| contents(ui))
             });
             Some(shown.inner == Request::Close)
         };
@@ -300,16 +335,23 @@ impl App {
                 .show(ui, |ui| self.details(ui));
         }
         egui::CentralPanel::default().show(ui, |ui| {
+            eve_notice(ui, eve_runs);
             self.update_notice(ui);
             if let Some(problem) = &self.state.problem {
-                ui.colored_label(ui.visuals().warn_fg_color, problem);
+                let shown = ui.colored_label(ui.visuals().warn_fg_color, &problem.text);
+                if let Some(detail) = &problem.detail {
+                    shown.on_hover_text(detail);
+                }
                 ui.add_space(6.0);
             }
-            if self.state.profiles.is_empty() {
-                self.folder_prompt(ui);
-            } else {
-                self.file_table(ui);
-            }
+            // The notices above come and go by themselves.
+            steady(ui, "files", |ui| {
+                if self.state.profiles.is_empty() {
+                    self.folder_prompt(ui);
+                } else {
+                    self.file_table(ui);
+                }
+            });
         });
     }
 }
@@ -365,6 +407,14 @@ mod tests {
         harness.get_by_label("core_user_11.dat");
         harness.get_by_label("Account 11");
         harness.get_by_label("Last written by a settings tool.");
+        harness.get_by_label(
+            "An account file holds the overview, shortcuts, probe formations, sound, graphics and \
+             market settings.",
+        );
+        // What only a technical reader wants is folded away.
+        assert!(harness.query_by_label("1 section").is_none());
+        click(&mut harness, "Technical details");
+        harness.run_steps(30);
         harness.get_by_label("1 section");
         harness.get_by_label("ui");
         harness.get_by_label("0 entries");
@@ -379,9 +429,29 @@ mod tests {
         let mut harness = harness(root.path());
         click(&mut harness, "22");
         harness.get_by_label("core_char_22.dat");
-        harness.get_by_label("This file can't be used.");
-        harness.get_by_label("Reason: can't decode it (not a marshal stream (bad signature)).");
-        harness.get_by_label("Nothing has been changed.");
+        let plain =
+            "This file is damaged or in a format Clone Bay doesn't know, so it can't be copied or \
+             edited. You can restore a backup of it.";
+        harness.get_by_label(plain);
+        // Chat tabs can be ordered here, so what holds them is named.
+        harness.get_by_label(
+            "A character file holds the chat channels, window layout, Neocom, info and dock \
+             panels, and orbit distances.",
+        );
+        // The technical reason is there without a pointer to hover with...
+        let reason = "Reason: can't decode it (not a marshal stream (bad signature)).";
+        assert!(harness.query_by_label(reason).is_none());
+        click(&mut harness, "Technical details");
+        harness.run_steps(30);
+        harness.get_by_label(reason);
+        click(&mut harness, "Technical details");
+        harness.run_steps(30);
+        assert!(harness.query_by_label(reason).is_none());
+        // ...and in the tooltip.
+        let at = harness.get_by_label(plain).rect().center();
+        harness.hover_at(at);
+        harness.run_steps(60);
+        harness.get_by_label(reason);
     }
 
     #[test]
@@ -676,11 +746,30 @@ mod tests {
     #[test]
     fn with_no_settings_found_it_asks_for_a_folder() {
         let empty = tempfile::tempdir().unwrap();
-        let harness = harness(empty.path());
+        let mut harness = harness(empty.path());
+        // Nothing to search or filter, so neither is offered.
+        for label in ["Search name or ID", "All", "Characters", "Accounts"] {
+            assert!(harness.query_by_label(label).is_none(), "{label}");
+        }
         harness.get_by_label("Folder that holds your EVE settings:");
         harness.get_by_label("Open");
         assert!(harness
             .query_by_label("Select a file to see what it contains.")
             .is_none());
+        let said = "No EVE settings found. Start EVE once, or choose the folder yourself.";
+        let at = harness.get_by_label(said).rect().center();
+        harness.hover_at(at);
+        harness.run_steps(60);
+        let why = format!("There are no EVE settings in {}.", empty.path().display());
+        harness.get_by_label(&why);
+
+        // Giving the folder right there is all it takes.
+        let root = eve_root();
+        harness.state_mut().state.folder_input = root.path().display().to_string();
+        click(&mut harness, "Open");
+        assert_eq!(harness.state().state.rows.len(), 2);
+        assert!(harness.query_by_label(said).is_none());
+        harness.get_by_label("Search name or ID");
+        harness.get_by_label("Accounts");
     }
 }

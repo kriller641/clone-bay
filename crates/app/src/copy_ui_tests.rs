@@ -810,13 +810,39 @@ fn a_choice_that_cannot_be_saved_says_so_on_the_file_list() {
     assert!(ui.state().state.copy().is_none());
     let problem = ui.state().state.problem.clone().unwrap();
     assert!(
-        problem.starts_with("Couldn't remember your choice"),
-        "{problem}"
+        problem.text.starts_with("Couldn't remember your choice"),
+        "{problem:?}"
     );
     assert!(
-        problem.ends_with("No settings file was affected."),
-        "{problem}"
+        problem.text.ends_with("No settings file was affected."),
+        "{problem:?}"
     );
+}
+
+#[test]
+fn an_account_without_a_label_says_where_to_give_it_one() {
+    let dir = profile();
+    let mut ui = copy_screen(dir.path(), EveStatus::NotRunning);
+    let at = ui.query_all_by_label("no label").next().unwrap();
+    let at = at.rect().center();
+    ui.hover_at(at);
+    ui.run_steps(60);
+    ui.get_by_label(
+        "To give this account a label, go back to the file list, select it and type one beside \
+         the list.",
+    );
+}
+
+/// The colour `text` is drawn in.
+fn colour_of(ui: &Ui, text: &str) -> egui::Color32 {
+    let mut shapes = ui.output().shapes.iter();
+    let colour = shapes.find_map(|shape| match &shape.shape {
+        egui::Shape::Text(drawn) if drawn.galley.text() == text => {
+            Some(drawn.galley.job.sections[0].format.color)
+        }
+        _ => None,
+    });
+    colour.unwrap_or_else(|| panic!("{text:?} isn't drawn"))
 }
 
 #[test]
@@ -847,6 +873,11 @@ fn a_file_that_already_has_the_chosen_settings_is_skipped() {
     // with the reason.
     ui.get_by_label("Copy the chosen settings");
     ui.get_by_label("Skipped: it already has these settings");
+    // Nothing is wrong with that, so it isn't in the colour of a warning.
+    assert_eq!(
+        colour_of(&ui, "Skipped: it already has these settings"),
+        crate::theme::DIM
+    );
     let top = |label: &str| ui.get_by_label(label).rect().top();
     assert!(top("core_user_2.dat") < top("core_user_3.dat"));
     copy_now(&mut ui);

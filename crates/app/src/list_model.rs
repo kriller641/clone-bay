@@ -193,6 +193,47 @@ pub fn name_cell(names: &NameBook, kind: FileKind, id: u64) -> Option<String> {
     }
 }
 
+/// What the name column says when there is nothing to show in it.
+pub fn no_name_text(kind: FileKind, looking_up: bool) -> &'static str {
+    match kind {
+        // Account names can't be looked up, only given by the user.
+        FileKind::Account => "no label",
+        FileKind::Character if looking_up => "looking up…",
+        FileKind::Character => "name unknown",
+    }
+}
+
+/// Why a file that can't be used is left alone, in plain words. The error
+/// itself is technical.
+pub fn unusable_text(error: &InspectError) -> &'static str {
+    match error {
+        InspectError::Decode(_) | InspectError::NotADict | InspectError::ExtraData => {
+            "This file is damaged or in a format Clone Bay doesn't know, so it can't be copied or \
+             edited. You can restore a backup of it."
+        }
+        InspectError::TooLarge => {
+            "This file is too large to be a settings file, so it can't be copied or edited."
+        }
+        InspectError::Read(_) => {
+            "This file can't be read, so it can't be copied or edited. Another program may be using \
+             it: close that and press Rescan."
+        }
+    }
+}
+
+/// Whether what a file holds is no good, so that putting a backup back is
+/// the way forward. One that can't be read, or is too large, can't be backed
+/// up first and so can't be restored either.
+pub fn is_damaged(status: &Status) -> bool {
+    match status {
+        Status::Pending | Status::Readable(_) => false,
+        Status::Unreadable(error) => match error {
+            InspectError::Decode(_) | InspectError::NotADict | InspectError::ExtraData => true,
+            InspectError::TooLarge | InspectError::Read(_) => false,
+        },
+    }
+}
+
 fn tie_break(a: &SettingsFileEntry, b: &SettingsFileEntry) -> Ordering {
     (a.kind, a.id).cmp(&(b.kind, b.id))
 }
@@ -236,7 +277,7 @@ pub fn status_label(status: &Status) -> String {
                 counted(summary.sections.len(), "section", "sections")
             )
         }
-        Status::Unreadable(error) => format!("Can't use: {error}"),
+        Status::Unreadable(error) => unusable_text(error).to_owned(),
     }
 }
 
@@ -594,6 +635,26 @@ mod tests {
     }
 
     #[test]
+    fn each_reason_a_file_cant_be_used_is_said_truthfully() {
+        let read = InspectError::Read("in use".to_owned());
+        for (error, says, damaged) in [
+            (InspectError::NotADict, "damaged", true),
+            (InspectError::ExtraData, "damaged", true),
+            (InspectError::TooLarge, "too large", false),
+            (read, "can't be read", false),
+        ] {
+            let text = unusable_text(&error);
+            assert!(text.contains(says), "{text}");
+            assert!(text.contains("it can't be copied or edited"), "{text}");
+            // Restoring needs a file that can be backed up first.
+            assert_eq!(text.contains("restore a backup"), damaged, "{text}");
+            assert_eq!(text.contains("damaged"), damaged, "{text}");
+            assert_eq!(is_damaged(&Status::Unreadable(error)), damaged);
+        }
+        assert!(!is_damaged(&Status::Pending));
+    }
+
+    #[test]
     fn labels_describe_each_state() {
         assert_eq!(kind_label(FileKind::Character), "Character");
         assert_eq!(kind_label(FileKind::Account), "Account");
@@ -606,7 +667,8 @@ mod tests {
         assert_eq!(status_label(&Status::Readable(summary)), "OK, 0 sections");
         assert_eq!(
             status_label(&Status::Unreadable(InspectError::ExtraData)),
-            "Can't use: unexpected extra data in the file"
+            "This file is damaged or in a format Clone Bay doesn't know, so it can't be copied or \
+             edited. You can restore a backup of it."
         );
     }
 
