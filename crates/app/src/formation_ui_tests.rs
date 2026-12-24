@@ -1772,10 +1772,12 @@ fn a_probe_box_left_empty_puts_the_probe_back_with_nothing_to_undo() {
     let mut ui = editor(dir.path(), EveStatus::NotRunning);
     click(&mut ui, "skatter  (2 probes)");
     let id = flow(&ui).current.unwrap();
-    let probe = |ui: &Ui| flow(ui).formations.get(id).unwrap().probes[0];
+    // Its position and its distance must differ, to tell the boxes apart.
+    let probe = |ui: &Ui| flow(ui).formations.get(id).unwrap().probes[1];
     let before = probe(&ui);
-    let (x, distance) = (before.x / 1000.0, before.distance() / 1000.0);
-    for shown in [x, distance].map(format_decimal) {
+    let (y, distance) = (before.y / 1000.0, before.distance() / 1000.0);
+    assert_ne!(y, distance);
+    for shown in [y, distance].map(format_decimal) {
         type_into(&mut ui, &shown, &shown);
         for left in (0..shown.len()).rev() {
             ui.key_press(egui::Key::Backspace);
@@ -1831,4 +1833,41 @@ fn taking_typing_back_leaves_earlier_changes_to_undo() {
     click(&mut ui, "Undo");
     assert_eq!(flow(&ui).formations, original);
     assert!(!flow(&ui).can_undo());
+}
+
+#[test]
+fn a_position_shown_rounded_is_not_rounded_by_going_into_its_box() {
+    let dir = profile();
+    let mut ui = editor(dir.path(), EveStatus::NotRunning);
+    let id = flow(&ui).current.unwrap();
+    let probe = |ui: &Ui| flow(ui).formations.get(id).unwrap().probes[0];
+    flow_mut(&mut ui).formations.get_mut(id).unwrap().probes[0].z = 123_456.789;
+    settle(&mut ui);
+    let before = probe(&ui);
+    type_into(&mut ui, "123.457", "");
+    ui.key_press(egui::Key::Tab);
+    settle(&mut ui);
+    assert_eq!(before.z, 123_456.789);
+    assert_eq!(probe(&ui), before);
+}
+
+#[test]
+fn an_emptied_scale_box_still_goes_back_after_a_save() {
+    let dir = profile();
+    let mut ui = editor(dir.path(), EveStatus::NotRunning);
+    click(&mut ui, "Add a probe");
+    let factor = flow(&ui).tools.scale_factor;
+    let shown = format_decimal(factor);
+    type_into(&mut ui, &shown, &shown);
+    for _ in 0..shown.len() {
+        ui.key_press(egui::Key::Backspace);
+        settle(&mut ui);
+    }
+    assert_ne!(flow(&ui).tools.scale_factor, factor);
+    press_save(&mut ui);
+    assert!(flow(&ui).saving.saved_to.is_some());
+    settle(&mut ui);
+    ui.key_press(egui::Key::Tab);
+    settle(&mut ui);
+    assert_eq!(flow(&ui).tools.scale_factor, factor);
 }
