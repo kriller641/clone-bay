@@ -12,7 +12,7 @@ use crate::edit_flow::{
 };
 use crate::list_model::screen_title;
 use crate::list_model::{counted, format_decimal};
-use crate::save_lock::SaveLock;
+use crate::save_lock::{add_enabled, SaveLock};
 use crate::saving::BACKED_UP_DETAIL;
 use crate::theme;
 use crate::widgets::Request;
@@ -534,7 +534,8 @@ fn distances(
             .color(egui::Color32::WHITE),
         );
         ui.weak(range_note(min, max));
-        let clear = ui.add_enabled(
+        let clear = add_enabled(
+            ui,
             removable(entries) > 0,
             egui::Button::new("Clear all").small(),
         );

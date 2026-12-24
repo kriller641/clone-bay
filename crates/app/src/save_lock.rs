@@ -76,6 +76,21 @@ impl SaveLock {
     }
 }
 
+/// Adds a control that may be greyed out for a reason of its own. egui
+/// doesn't grey it inside something locked, so in the moment before a save
+/// greys the screen it would light up as if it could be used.
+pub fn add_enabled(ui: &mut egui::Ui, enabled: bool, widget: impl egui::Widget) -> egui::Response {
+    let opacity = ui.opacity();
+    let locked_not_grey = !ui.is_enabled() && opacity >= 1.0;
+    if enabled || !locked_not_grey {
+        return ui.add_enabled(enabled, widget);
+    }
+    ui.set_opacity(opacity * ui.visuals().disabled_alpha());
+    let response = ui.add(widget);
+    ui.set_opacity(opacity);
+    response
+}
+
 #[cfg(test)]
 mod tests {
     use egui_kittest::kittest::Queryable;
@@ -208,5 +223,33 @@ mod tests {
         ui.step();
         save(&mut ui, false);
         assert!(!typing(&ui));
+    }
+
+    #[test]
+    fn a_greyed_out_button_looks_the_same_before_and_all_through_a_save() {
+        // Saving, usable, and the opacity each button is drawn with.
+        type Seen = (bool, [f32; 2], f32);
+        let mut ui = Harness::builder().with_step_dt(0.1).build_ui_state(
+            |ui, (saving, seen, after): &mut Seen| {
+                SaveLock::new(ui, *saving).apply(ui);
+                for (seen, enabled) in seen.iter_mut().zip([true, false]) {
+                    add_enabled(ui, enabled, |ui: &mut egui::Ui| {
+                        *seen = ui.opacity();
+                        ui.label("")
+                    });
+                }
+                *after = ui.opacity();
+            },
+            (false, [0.0; 2], 0.0),
+        );
+        ui.step();
+        let grey = ui.state().1[1];
+        assert!(grey < 1.0);
+        assert_eq!(*ui.state(), (false, [1.0, grey], 1.0));
+        ui.state_mut().0 = true;
+        ui.step();
+        assert_eq!(*ui.state(), (true, [1.0, grey], 1.0));
+        ui.run_steps(8);
+        assert_eq!(*ui.state(), (true, [grey, grey], grey));
     }
 }

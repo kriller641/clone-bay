@@ -11,7 +11,7 @@ use crate::formation_flow::{
 };
 use crate::list_model::screen_title;
 use crate::list_model::{counted, format_decimal};
-use crate::save_lock::SaveLock;
+use crate::save_lock::{add_enabled, SaveLock};
 use crate::saving::BACKED_UP_DETAIL;
 use crate::viewer::{self, Camera, Picked};
 use crate::widgets::Request;
@@ -224,16 +224,10 @@ fn formation_list(ui: &mut egui::Ui, flow: &mut FormationFlow, lock: SaveLock) {
             flow.add_preset(preset);
         }
         let has_current = flow.current.is_some();
-        if ui
-            .add_enabled(has_current, egui::Button::new("Duplicate"))
-            .clicked()
-        {
+        if add_enabled(ui, has_current, egui::Button::new("Duplicate")).clicked() {
             flow.duplicate_current();
         }
-        if ui
-            .add_enabled(has_current, egui::Button::new("Delete"))
-            .clicked()
-        {
+        if add_enabled(ui, has_current, egui::Button::new("Delete")).clicked() {
             flow.delete_current();
         }
     });
@@ -242,8 +236,7 @@ fn formation_list(ui: &mut egui::Ui, flow: &mut FormationFlow, lock: SaveLock) {
     ui.horizontal_wrapped(|ui| {
         let has_current = flow.current.is_some();
         let has_any = !flow.formations.list().is_empty();
-        if ui
-            .add_enabled(has_current, egui::Button::new("Copy to clipboard"))
+        if add_enabled(ui, has_current, egui::Button::new("Copy to clipboard"))
             .on_hover_text(
                 "Copies the formation being shown as a few lines of text, \
                  to paste to another player. Only its name and probes are copied.",
@@ -252,8 +245,7 @@ fn formation_list(ui: &mut egui::Ui, flow: &mut FormationFlow, lock: SaveLock) {
         {
             flow.copy_current();
         }
-        if ui
-            .add_enabled(has_any, egui::Button::new("Copy all to clipboard"))
+        if add_enabled(ui, has_any, egui::Button::new("Copy all to clipboard"))
             .on_hover_text("Copies every formation in the list as text.")
             .clicked()
         {
@@ -350,7 +342,7 @@ fn nudge_button(
     let button = egui::Button::new(sign)
         .small()
         .min_size(egui::Vec2::splat(NUDGE_BUTTON_WIDTH));
-    let response = ui.add_enabled(moved.is_some(), button).on_hover_text(hint);
+    let response = add_enabled(ui, moved.is_some(), button).on_hover_text(hint);
     named(response, &nudge_name(probe, direction))
         .clicked()
         .then_some(moved)
@@ -369,15 +361,13 @@ pub fn nudge_name(probe: usize, direction: &str) -> String {
 fn history_buttons(ui: &mut egui::Ui, has_undo: bool, has_redo: bool) -> Option<Step> {
     let mut step = None;
     ui.horizontal(|ui| {
-        if ui
-            .add_enabled(has_undo, egui::Button::new("Undo"))
+        if add_enabled(ui, has_undo, egui::Button::new("Undo"))
             .on_hover_text("Take back the last change (Ctrl+Z)")
             .clicked()
         {
             step = Some(Step::Undo);
         }
-        if ui
-            .add_enabled(has_redo, egui::Button::new("Redo"))
+        if add_enabled(ui, has_redo, egui::Button::new("Redo"))
             .on_hover_text("Put back what was undone (Ctrl+Y)")
             .clicked()
         {
@@ -519,10 +509,7 @@ fn formation_editor(
 
     ui.horizontal(|ui| {
         let room = formation.probes.len() < MAX_PROBES;
-        if ui
-            .add_enabled(room, egui::Button::new("Add a probe"))
-            .clicked()
-        {
+        if add_enabled(ui, room, egui::Button::new("Add a probe")).clicked() {
             add_probe = true;
         }
         if ui.button("Half size").clicked() {
@@ -618,15 +605,13 @@ fn formation_editor(
         // The hints show whether or not the buttons can be pressed, so
         // they can be read on a formation that is already balanced.
         let off_balance = !formation.is_balanced();
-        let balance = ui
-            .add_enabled(off_balance, egui::Button::new("Balance"))
+        let balance = add_enabled(ui, off_balance, egui::Button::new("Balance"))
             .on_hover_text(BALANCE_HINT)
             .on_disabled_hover_text(BALANCE_HINT);
         if balance.clicked() {
             formation.balance();
         }
-        let centre = ui
-            .add_enabled(off_balance, egui::Button::new("Centre"))
+        let centre = add_enabled(ui, off_balance, egui::Button::new("Centre"))
             .on_hover_text(CENTRE_HINT)
             .on_disabled_hover_text(CENTRE_HINT);
         if centre.clicked() {
