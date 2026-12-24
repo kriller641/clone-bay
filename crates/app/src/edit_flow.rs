@@ -15,6 +15,7 @@ use crate::list_model::format_decimal;
 use crate::saving::Saving;
 use crate::services::Services;
 use crate::services::Wake;
+use crate::widgets::unfinished_problem;
 
 /// One setting on the edit screen.
 #[derive(Debug, Clone, PartialEq)]
@@ -197,6 +198,10 @@ pub struct EditFlow {
     opened_as: Option<Fingerprint>,
     /// Why the file couldn't be opened, or the last save was refused.
     pub problem: Option<String>,
+    /// What the number box being typed in holds, when that isn't a value it
+    /// can take. The view sets it on every frame, and nothing is saved while
+    /// it is set: the file would get a number the box doesn't show.
+    pub unfinished: Option<String>,
     pub saving: Saving<EditError>,
 }
 
@@ -216,6 +221,7 @@ impl EditFlow {
             locked_rows: Vec::new(),
             opened_as: None,
             problem: None,
+            unfinished: None,
             saving: Saving::new(services, wake),
         };
         flow.reload();
@@ -333,6 +339,10 @@ impl EditFlow {
     /// Saves the changes in the background.
     pub fn save(&mut self) {
         if !self.can_save() {
+            return;
+        }
+        if let Some(text) = &self.unfinished {
+            self.problem = Some(unfinished_problem(text));
             return;
         }
         let Some(opened_as) = self.opened_as else {

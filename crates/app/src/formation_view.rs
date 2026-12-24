@@ -16,7 +16,8 @@ use crate::saving::BACKED_UP_DETAIL;
 use crate::viewer::{self, Camera, Picked};
 use crate::widgets::Request;
 use crate::widgets::{
-    footer, named, problem_line, save_buttons, save_messages, typed_number, SaveButton,
+    footer, named, never_saved, problem_line, save_buttons, save_messages, typed_number,
+    unfinished_number, SaveButton,
 };
 
 /// How much of the room under the list the picture takes, each way, within
@@ -162,6 +163,7 @@ pub fn draw(ui: &mut egui::Ui, flow: &mut FormationFlow) -> Request {
     }
     let now = ui.input(|input| input.time);
     flow.finish_frame(before, typing, step, now);
+    flow.unfinished = unfinished_number(ui);
     if save {
         // Last, so that what was typed on this same frame is saved too.
         flow.save();
@@ -532,6 +534,7 @@ fn formation_editor(
         let factor_id = ui.id().with("scale factor");
         let shown = format_decimal(tools.scale_factor);
         let (_, typed) = typed_number(ui, factor_id, TOOL_BOX_WIDTH, shown, parse_factor);
+        never_saved(ui, factor_id);
         if let Some(factor) = typed {
             tools.scale_factor = factor;
         }
@@ -562,6 +565,7 @@ fn formation_editor(
         let degrees_id = ui.id().with("turn degrees");
         let shown = format_decimal(tools.turn_degrees);
         let (_, typed) = typed_number(ui, degrees_id, TOOL_BOX_WIDTH, shown, parse_degrees);
+        never_saved(ui, degrees_id);
         if let Some(degrees) = typed {
             tools.turn_degrees = degrees;
         }

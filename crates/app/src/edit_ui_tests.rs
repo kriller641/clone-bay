@@ -1750,20 +1750,25 @@ fn half_typed_text_is_still_there_after_a_save() {
     // Not a number, so it isn't a value yet.
     type_into(&mut ui, "20000", "20x");
     let typing_in = keyboard_on(&ui);
+    assert!(typing_in.is_some());
+    // So nothing is saved, and it stays there to be corrected.
     press_save(&mut ui);
     settle(&mut ui);
-    assert!(flow(&ui).busy());
-    assert!(box_disabled(&ui, "20x"));
-    gate.open();
-    not_saving(&mut ui);
-    assert!(flow(&ui).saving.saved_to.is_some());
+    assert!(!flow(&ui).busy());
     assert_eq!(keyboard_on(&ui), typing_in);
     assert!(!box_disabled(&ui, "20x"));
-    let row = &flow(&ui).rows()[index];
-    assert_eq!((row.add_input.as_str(), row.confirm_clear), ("rav", true));
     // Leaving the box puts the value back, as ever.
     press_esc(&mut ui);
     assert!(!box_disabled(&ui, "20000"));
+
+    press_save(&mut ui);
+    settle(&mut ui);
+    assert!(flow(&ui).busy());
+    gate.open();
+    not_saving(&mut ui);
+    assert!(flow(&ui).saving.saved_to.is_some());
+    let row = &flow(&ui).rows()[index];
+    assert_eq!((row.add_input.as_str(), row.confirm_clear), ("rav", true));
 }
 
 #[test]
@@ -2370,4 +2375,100 @@ fn in_a_wide_window_a_card_keeps_its_buttons_near_its_names() {
     let widest = lines.iter().copied().fold(0.0, f32::max);
     assert!(widest <= crate::widgets::CARD_WIDTH + 30.0, "{widest}");
     assert!(widest > crate::widgets::CARD_WIDTH - 30.0, "{widest}");
+}
+
+/// Types more at the end of the box being typed in.
+fn type_on(ui: &mut Ui, text: &str) {
+    ui.event(egui::Event::Text(text.to_owned()));
+    settle(ui);
+}
+
+// The box showed "4x" while 4, the last number typed on the way there, went
+// into the file.
+#[test]
+fn nothing_is_saved_while_a_number_box_holds_something_that_isnt_a_number() {
+    let dir = profile();
+    let file = dir.path().join("core_user_1.dat");
+    let before = fs::read(&file).unwrap();
+    let mut ui = edit_screen(dir.path(), EveStatus::NotRunning, "1");
+    type_into(&mut ui, "2", "4");
+    type_on(&mut ui, "x");
+    press_save(&mut ui);
+    settle(&mut ui);
+    not_saving(&mut ui);
+    assert_eq!(fs::read(&file).unwrap(), before);
+    ui.get_by_label(
+        "Nothing was saved: \"4x\" isn't a number that box can take. Correct it, then save again.",
+    );
+    // What was typed is still there to correct.
+    assert!(!box_disabled(&ui, "4x"));
+
+    ui.key_press(egui::Key::Backspace);
+    settle(&mut ui);
+    press_save(&mut ui);
+    ui.step();
+    not_saving(&mut ui);
+    assert_eq!(flow(&ui).problem, None);
+    assert_eq!(
+        account_value(dir.path(), "auto_target_back"),
+        Reading::Stored(Content::Whole(4))
+    );
+}
+
+#[test]
+fn an_emptied_number_box_is_not_saved_as_the_number_it_held() {
+    let dir = profile();
+    let file = dir.path().join("core_user_1.dat");
+    let before = fs::read(&file).unwrap();
+    let mut ui = edit_screen(dir.path(), EveStatus::NotRunning, "1");
+    click(&mut ui, "Camera shake");
+    type_into(&mut ui, "2", "4");
+    ui.key_press(egui::Key::Backspace);
+    settle(&mut ui);
+    press_save(&mut ui);
+    settle(&mut ui);
+    not_saving(&mut ui);
+    assert_eq!(fs::read(&file).unwrap(), before);
+    let problem = flow(&ui).problem.clone().unwrap();
+    assert!(
+        problem.contains("the number box you are typing in is empty"),
+        "{problem}"
+    );
+}
+
+#[test]
+fn a_number_box_that_has_been_left_no_longer_stops_a_save() {
+    let dir = profile();
+    let mut ui = edit_screen(dir.path(), EveStatus::NotRunning, "1");
+    type_into(&mut ui, "2", "4");
+    type_on(&mut ui, "x");
+    // Leaving the box puts the number the setting has back in sight.
+    ui.key_press(egui::Key::Tab);
+    settle(&mut ui);
+    assert_eq!(ui.query_all_by_value("4x").count(), 0);
+    press_save(&mut ui);
+    ui.step();
+    not_saving(&mut ui);
+    assert_eq!(flow(&ui).problem, None);
+    assert_eq!(
+        account_value(dir.path(), "auto_target_back"),
+        Reading::Stored(Content::Whole(4))
+    );
+}
+
+#[test]
+fn save_and_leave_stays_when_a_number_is_half_typed() {
+    let dir = profile();
+    let file = dir.path().join("core_user_1.dat");
+    let before = fs::read(&file).unwrap();
+    let mut ui = edit_screen(dir.path(), EveStatus::NotRunning, "1");
+    type_into(&mut ui, "2", "4");
+    type_on(&mut ui, "x");
+    ui.state_mut().state.request_close();
+    ui.state_mut().state.save_and_leave();
+    settle(&mut ui);
+    not_saving(&mut ui);
+    assert_eq!(fs::read(&file).unwrap(), before);
+    let problem = flow(&ui).problem.clone().unwrap();
+    assert!(problem.starts_with("Nothing was saved"), "{problem}");
 }

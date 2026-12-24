@@ -18,7 +18,7 @@ use crate::theme;
 use crate::widgets::Request;
 use crate::widgets::{
     dot, footer, named, problem_line, save_buttons, save_messages, section, section_title,
-    typed_number, SaveButton,
+    typed_number, unfinished_number, SaveButton,
 };
 
 /// The width kept for a setting's name, so the controls line up.
@@ -97,6 +97,7 @@ pub fn draw(ui: &mut egui::Ui, flow: &mut EditFlow, names: &NameBook) -> Request
     if let Some((row, type_id, name)) = add {
         flow.add_type(row, type_id, name);
     }
+    flow.unfinished = unfinished_number(ui);
     if save {
         // Last, so that what was typed on this same frame is saved too.
         flow.save();

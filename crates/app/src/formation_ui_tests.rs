@@ -17,6 +17,7 @@ use crate::app::test_support::{
     wait_until, Ui,
 };
 use crate::formation_flow::{FormationFlow, Step};
+use crate::list_model::format_decimal;
 use crate::services::test_support::EveGate;
 use crate::services::Services;
 
@@ -1692,4 +1693,68 @@ fn the_launch_note_wraps_in_a_narrow_window() {
         "the note ends at {}",
         note.rect().right()
     );
+}
+
+/// Presses "Save changes" as a screen reader does, which leaves the
+/// keyboard in the box being typed in.
+fn press_save(ui: &mut Ui) {
+    ui.get_by_label("Save changes").click_accesskit();
+    ui.step();
+    not_saving(ui);
+}
+
+/// Types more at the end of the box being typed in.
+fn type_on(ui: &mut Ui, text: &str) {
+    ui.event(egui::Event::Text(text.to_owned()));
+    settle(ui);
+}
+
+#[test]
+fn a_position_that_isnt_a_number_stops_a_save() {
+    let dir = profile();
+    let file = dir.path().join("core_user_1.dat");
+    let before = fs::read(&file).unwrap();
+    let mut ui = editor(dir.path(), EveStatus::NotRunning);
+    let id = flow(&ui).current.unwrap();
+    let north = flow(&ui).formations.get(id).unwrap().probes[0].z;
+    type_into(&mut ui, &format_decimal(north / 1000.0), "700");
+    type_on(&mut ui, "x");
+    press_save(&mut ui);
+    assert_eq!(fs::read(&file).unwrap(), before);
+    let problem = flow(&ui).problem.clone().unwrap();
+    assert!(problem.contains("\"700x\" isn't a number"), "{problem}");
+
+    ui.key_press(egui::Key::Backspace);
+    settle(&mut ui);
+    press_save(&mut ui);
+    assert_eq!(flow(&ui).problem, None);
+    assert_eq!(on_disk(dir.path()).get(id).unwrap().probes[0].z, 700_000.0);
+}
+
+#[test]
+fn the_scale_and_turn_boxes_dont_stop_a_save() {
+    // Neither goes in the file.
+    for turn in [false, true] {
+        let dir = profile();
+        let file = dir.path().join("core_user_1.dat");
+        let before = fs::read(&file).unwrap();
+        let mut ui = editor(dir.path(), EveStatus::NotRunning);
+        click(&mut ui, "Add a probe");
+        let tools = &flow(&ui).tools;
+        let shown = if turn {
+            tools.turn_degrees
+        } else {
+            tools.scale_factor
+        };
+        type_into(&mut ui, &format_decimal(shown), "3");
+        type_on(&mut ui, "x");
+        let typing_in = ui.ctx.memory(|memory| memory.focused());
+        assert!(typing_in.is_some());
+        press_save(&mut ui);
+        assert_eq!(flow(&ui).problem, None);
+        assert_ne!(fs::read(&file).unwrap(), before);
+        // What was half typed is still there, with the keyboard on it.
+        assert!(ui.query_all_by_value("3x").count() > 0);
+        assert_eq!(ui.ctx.memory(|memory| memory.focused()), typing_in);
+    }
 }

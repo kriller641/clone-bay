@@ -15,6 +15,7 @@ use crate::saving::Saving;
 use crate::services::Services;
 use crate::services::Wake;
 use crate::viewer::Camera;
+use crate::widgets::unfinished_problem;
 
 /// How many steps back Undo can go.
 const HISTORY_LIMIT: usize = 200;
@@ -78,6 +79,10 @@ pub struct FormationFlow {
     /// What the file held when it was opened or last saved. A save is
     /// refused once it holds anything else.
     opened_as: Option<Fingerprint>,
+    /// What the number box being typed in holds, when that isn't a value it
+    /// can take. The view sets it on every frame, and nothing is saved while
+    /// it is set: the file would get a number the box doesn't show.
+    pub unfinished: Option<String>,
     pub saving: Saving<FormationError>,
     services: Services,
 }
@@ -106,6 +111,7 @@ impl FormationFlow {
             share_note: None,
             readable: false,
             opened_as: None,
+            unfinished: None,
             saving: Saving::new(services.clone(), wake),
             services,
         };
@@ -430,6 +436,10 @@ impl FormationFlow {
     /// Saves the formations in the background.
     pub fn save(&mut self) {
         if !self.can_save() {
+            return;
+        }
+        if let Some(text) = &self.unfinished {
+            self.problem = Some(unfinished_problem(text));
             return;
         }
         let Some(opened_as) = self.opened_as else {

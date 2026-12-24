@@ -325,12 +325,55 @@ pub fn typed_number<T>(
         None
     };
     if response.has_focus() {
-        ui.data_mut(|data| data.insert_temp(id, text));
+        let unfinished = parse(&text).is_none().then(|| (id, text.clone()));
+        ui.data_mut(|data| {
+            data.insert_temp(unfinished_id(), unfinished);
+            data.insert_temp(id, text);
+        });
     } else {
         // Done typing: show the value itself again.
         ui.data_mut(|data| data.remove::<String>(id));
     }
     (response, value)
+}
+
+/// Where `typed_number` notes the box being typed in, and what it holds,
+/// while that isn't a value.
+fn unfinished_id() -> egui::Id {
+    egui::Id::new("unfinished number")
+}
+
+/// What the number box being typed in holds, if that isn't a value the box
+/// can take. The setting still has the last value that was typed, so a save
+/// now would write something other than what the box shows. Call it after
+/// the boxes are drawn.
+pub fn unfinished_number(ui: &egui::Ui) -> Option<String> {
+    let focused = ui.memory(|memory| memory.focused())?;
+    let noted: Option<(egui::Id, String)> =
+        ui.data(|data| data.get_temp(unfinished_id())).flatten();
+    noted.filter(|(id, _)| *id == focused).map(|(_, text)| text)
+}
+
+/// Says that the box `id` holds nothing that goes in the file, so
+/// `unfinished_number` takes no notice of it.
+pub fn never_saved(ui: &egui::Ui, id: egui::Id) {
+    ui.data_mut(|data| {
+        let noted: Option<Option<(egui::Id, String)>> = data.get_temp(unfinished_id());
+        if noted.flatten().is_some_and(|(box_id, _)| box_id == id) {
+            data.remove::<Option<(egui::Id, String)>>(unfinished_id());
+        }
+    });
+}
+
+/// Why a save is refused while a number box holds `text`, which isn't a
+/// value the box can take.
+pub fn unfinished_problem(text: &str) -> String {
+    let what = if text.trim().is_empty() {
+        "the number box you are typing in is empty".to_owned()
+    } else {
+        format!("\"{text}\" isn't a number that box can take")
+    };
+    format!("Nothing was saved: {what}. Correct it, then save again")
 }
 
 /// Tells screen readers what a control without a caption of its own is for.
