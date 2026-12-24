@@ -2514,3 +2514,78 @@ fn a_number_box_ignores_typing_that_cant_be_part_of_its_number() {
         Reading::Stored(Content::Number(0.1025))
     );
 }
+
+fn delete(ui: &mut Ui, times: usize) {
+    for _ in 0..times {
+        ui.key_press(egui::Key::Backspace);
+        settle(ui);
+    }
+}
+
+fn leave_box(ui: &mut Ui) {
+    ui.key_press(egui::Key::Tab);
+    settle(ui);
+}
+
+// Clearing "25" a digit at a time went through 2, and that stayed.
+#[test]
+fn a_number_box_left_empty_goes_back_to_what_it_held() {
+    let dir = profile();
+    let mut ui = edit_screen(dir.path(), EveStatus::NotRunning, "1");
+    let number = |ui: &Ui| draft(ui, "window_transparency");
+    type_into(&mut ui, "25", "25");
+    delete(&mut ui, 1);
+    assert_eq!(number(&ui), Some(Content::Number(0.02)));
+    delete(&mut ui, 1);
+    leave_box(&mut ui);
+    assert_eq!(number(&ui), Some(Content::Number(0.25)));
+    assert!(!flow(&ui).is_dirty());
+
+    // It goes back to the last number typed, not to the file's.
+    type_into(&mut ui, "25", "36");
+    delete(&mut ui, 1);
+    type_on(&mut ui, "8");
+    delete(&mut ui, 2);
+    leave_box(&mut ui);
+    assert_eq!(number(&ui), Some(Content::Number(0.38)));
+
+    // A shorter number that is left in the box is what was wanted.
+    type_into(&mut ui, "38", "38");
+    delete(&mut ui, 1);
+    leave_box(&mut ui);
+    assert_eq!(number(&ui), Some(Content::Number(0.03)));
+}
+
+#[test]
+fn a_distance_left_too_short_goes_back_to_what_it_was() {
+    let dir = profile();
+    let mut ui = edit_screen(dir.path(), EveStatus::NotRunning, "2");
+    type_into(&mut ui, "20000", "20000");
+    // 2000 is a distance, 200 is too short.
+    delete(&mut ui, 1);
+    assert!(flow(&ui).is_dirty());
+    delete(&mut ui, 1);
+    leave_box(&mut ui);
+    assert!(!flow(&ui).is_dirty());
+}
+
+#[test]
+fn a_number_saved_while_it_is_being_deleted_is_not_taken_back() {
+    let dir = profile();
+    let mut ui = edit_screen(dir.path(), EveStatus::NotRunning, "1");
+    type_into(&mut ui, "25", "25");
+    delete(&mut ui, 1);
+    press_save(&mut ui);
+    ui.step();
+    not_saving(&mut ui);
+    let saved = Reading::Stored(Content::Number(0.02));
+    assert_eq!(account_value(dir.path(), "window_transparency"), saved);
+    settle(&mut ui);
+    delete(&mut ui, 1);
+    leave_box(&mut ui);
+    assert_eq!(
+        draft(&ui, "window_transparency"),
+        Some(Content::Number(0.02))
+    );
+    assert!(!flow(&ui).is_dirty());
+}

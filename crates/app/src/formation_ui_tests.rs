@@ -16,7 +16,7 @@ use crate::app::test_support::{
     click, disabled, harness_with, press_esc, press_mouse_back, press_window_close, settle, shows,
     wait_until, Ui,
 };
-use crate::formation_flow::{FormationFlow, Step};
+use crate::formation_flow::{FormationFlow, Step, Typing};
 use crate::list_model::format_decimal;
 use crate::services::test_support::EveGate;
 use crate::services::Services;
@@ -689,25 +689,25 @@ fn a_frame_records_its_change_before_carrying_out_undo_or_redo() {
     let original = flow(&ui).formations.clone();
 
     // A frame that changes nothing records nothing.
-    flow_mut(&mut ui).finish_frame(original.clone(), false, None, 1.0);
+    flow_mut(&mut ui).finish_frame(original.clone(), Typing::No, None, 1.0);
     assert!(!flow(&ui).can_undo());
 
     // A frame that renames is one step.
     flow_mut(&mut ui).formations.get_mut(13).unwrap().name = "renamed".to_owned();
-    flow_mut(&mut ui).finish_frame(original.clone(), false, None, 2.0);
+    flow_mut(&mut ui).finish_frame(original.clone(), Typing::No, None, 2.0);
     assert!(flow(&ui).can_undo());
 
     // Undo pressed in a frame that also changed something takes back that
     // frame's change, not the one before it.
     let before = flow(&ui).formations.clone();
     flow_mut(&mut ui).formations.get_mut(13).unwrap().name = "again".to_owned();
-    flow_mut(&mut ui).finish_frame(before, false, Some(Step::Undo), 3.0);
+    flow_mut(&mut ui).finish_frame(before, Typing::No, Some(Step::Undo), 3.0);
     assert_eq!(flow(&ui).formations.get(13).unwrap().name, "renamed");
 
     // A frame where only Undo or Redo was pressed.
     let press = |ui: &mut Ui, step: Step, now: f64| {
         let unchanged = flow(ui).formations.clone();
-        flow_mut(ui).finish_frame(unchanged, false, Some(step), now);
+        flow_mut(ui).finish_frame(unchanged, Typing::No, Some(step), now);
     };
     press(&mut ui, Step::Redo, 4.0);
     assert_eq!(flow(&ui).formations.get(13).unwrap().name, "again");
@@ -1478,7 +1478,7 @@ fn nothing_can_be_changed_while_a_save_runs() {
         ("drawing", |flow| {
             let before = flow.formations.clone();
             flow.formations.get_mut(13).unwrap().name = "typed".to_owned();
-            flow.finish_frame(before, true, Some(Step::Undo), 0.0);
+            flow.finish_frame(before, Typing::Yes, Some(Step::Undo), 0.0);
         }),
     ];
     for (what, change) in ways {
@@ -1764,4 +1764,71 @@ fn the_scale_and_turn_boxes_dont_stop_a_save() {
         assert!(ui.query_all_by_value("-").count() > 0);
         assert_eq!(ui.ctx.memory(|memory| memory.focused()), typing_in);
     }
+}
+
+#[test]
+fn a_probe_box_left_empty_puts_the_probe_back_with_nothing_to_undo() {
+    let dir = profile();
+    let mut ui = editor(dir.path(), EveStatus::NotRunning);
+    click(&mut ui, "skatter  (2 probes)");
+    let id = flow(&ui).current.unwrap();
+    let probe = |ui: &Ui| flow(ui).formations.get(id).unwrap().probes[0];
+    let before = probe(&ui);
+    let (x, distance) = (before.x / 1000.0, before.distance() / 1000.0);
+    for shown in [x, distance].map(format_decimal) {
+        type_into(&mut ui, &shown, &shown);
+        for left in (0..shown.len()).rev() {
+            ui.key_press(egui::Key::Backspace);
+            settle(&mut ui);
+            if left == 2 {
+                assert_ne!(probe(&ui), before);
+                // Long enough for the rest to be a step of its own.
+                ui.run_steps(30);
+            }
+        }
+        ui.key_press(egui::Key::Tab);
+        settle(&mut ui);
+        assert_eq!(probe(&ui), before);
+        assert!(!flow(&ui).is_dirty());
+        assert!(!flow(&ui).can_undo());
+    }
+}
+
+#[test]
+fn the_scale_and_turn_boxes_left_empty_go_back_too() {
+    let dir = profile();
+    let mut ui = editor(dir.path(), EveStatus::NotRunning);
+    let tools = |ui: &Ui| (flow(ui).tools.scale_factor, flow(ui).tools.turn_degrees);
+    let before = tools(&ui);
+    for shown in [before.0, before.1].map(format_decimal) {
+        type_into(&mut ui, &shown, &shown);
+        for _ in 0..shown.len() {
+            ui.key_press(egui::Key::Backspace);
+            settle(&mut ui);
+        }
+        ui.key_press(egui::Key::Tab);
+        settle(&mut ui);
+        assert_eq!(tools(&ui), before);
+    }
+}
+
+#[test]
+fn taking_typing_back_leaves_earlier_changes_to_undo() {
+    let dir = profile();
+    let mut ui = editor(dir.path(), EveStatus::NotRunning);
+    click(&mut ui, "skatter  (2 probes)");
+    let original = flow(&ui).formations.clone();
+    click(&mut ui, "Double size");
+    let doubled = flow(&ui).formations.clone();
+    type_into(&mut ui, "600", "600");
+    for _ in 0..3 {
+        ui.key_press(egui::Key::Backspace);
+        settle(&mut ui);
+    }
+    ui.key_press(egui::Key::Tab);
+    settle(&mut ui);
+    assert_eq!(flow(&ui).formations, doubled);
+    click(&mut ui, "Undo");
+    assert_eq!(flow(&ui).formations, original);
+    assert!(!flow(&ui).can_undo());
 }

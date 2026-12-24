@@ -286,6 +286,24 @@ pub fn section_title(ui: &mut egui::Ui, title: &str) {
     );
 }
 
+/// What came of typing in a number box.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Typed<T, V> {
+    /// A new value.
+    New(T),
+    /// The box was left with no value in it: go back to this.
+    Back(V),
+}
+
+/// What `typed_number` remembers while a box is being typed in.
+#[derive(Clone)]
+struct BeingTyped<V> {
+    text: String,
+    /// What was held when the user began deleting, until something typed
+    /// makes a value again.
+    before_deleting: Option<V>,
+}
+
 /// A fixed-width box for typing a number, with the digits against its right
 /// edge so a column of them lines up. There is deliberately no dragging to
 /// change the value; numbers are only ever typed.
@@ -295,18 +313,28 @@ pub fn section_title(ui: &mut egui::Ui, title: &str) {
 /// Typing that can't be part of one is ignored (see `may_become`). What is
 /// left that isn't a value, such as "5" on the way to "500", is drawn in the
 /// problem colour and changes nothing, and when the box loses focus it goes
-/// back to `shown`. Returns the new
+/// back to `shown`.
+///
+/// `held` is what the caller would need to put the setting back as it is
+/// now. Deleting "25" a digit at a time goes through 2, and that is taken as
+/// it may be what is wanted. If the box is then left empty it wasn't, and
+/// the answer is `Back` with what was held before the deleting.
+/// Returns the new
 /// value on the frame the typed text becomes (or changes to) a valid one.
-pub fn typed_number<T>(
+pub fn typed_number<T, V: Clone + Send + Sync + 'static>(
     ui: &mut egui::Ui,
     id: egui::Id,
     width: f32,
     shown: String,
+    held: V,
     parse: impl Fn(&str) -> Option<T>,
-) -> (egui::Response, Option<T>) {
-    let typed: Option<String> = ui.data(|data| data.get_temp(id));
+) -> (egui::Response, Option<Typed<T, V>>) {
+    let typed: Option<BeingTyped<V>> = ui.data(|data| data.get_temp(id));
     let is_typing = typed.is_some();
-    let mut text = typed.unwrap_or(shown);
+    let (mut text, mut before_deleting) = match typed {
+        Some(typed) => (typed.text, typed.before_deleting),
+        None => (shown, None),
+    };
     let valid = !is_typing || parse(&text).is_some();
     let before = text.clone();
     let cursor_before = egui::text_edit::TextEditState::load(ui.ctx(), id);
@@ -320,32 +348,52 @@ pub fn typed_number<T>(
     // The box is given exactly `width`, whatever it holds.
     let response = ui.add_sized([width, theme::ROW_HEIGHT - 6.0], edit);
     if !ui.is_enabled() {
-        // Locked for a moment, by a save: what was being typed waits.
+        // Locked for a moment, by a save: what was being typed waits. A
+        // value that is in the box now is being saved, so it stays.
+        if is_typing && valid {
+            let before_deleting = None::<V>;
+            let typed = BeingTyped {
+                text,
+                before_deleting,
+            };
+            ui.data_mut(|data| data.insert_temp(id, typed));
+        }
         return (response, None);
     }
     let refused = response.changed() && !may_become(&before, &text, |text| parse(text).is_some());
     if refused {
-        text = before;
+        text.clone_from(&before);
         if let Some(cursor) = cursor_before {
             cursor.store(ui.ctx(), id);
         }
         // This frame has already drawn what was refused.
         ui.ctx().request_repaint();
     }
-    let value = if response.changed() && !refused {
-        parse(&text)
-    } else {
-        None
-    };
+    let mut value = None;
+    if response.changed() && !refused {
+        value = parse(&text).map(Typed::New);
+        if is_part_of(&text, &before) {
+            before_deleting.get_or_insert(held);
+        } else if value.is_some() {
+            before_deleting = None;
+        }
+    }
     if response.has_focus() {
         let unfinished = parse(&text).is_none().then(|| (id, text.clone()));
         ui.data_mut(|data| {
             data.insert_temp(unfinished_id(), unfinished);
-            data.insert_temp(id, text);
+            let typed = BeingTyped {
+                text,
+                before_deleting,
+            };
+            data.insert_temp(id, typed);
         });
     } else {
         // Done typing: show the value itself again.
-        ui.data_mut(|data| data.remove::<String>(id));
+        ui.data_mut(|data| data.remove::<BeingTyped<V>>(id));
+        if parse(&text).is_none() {
+            value = before_deleting.map(Typed::Back);
+        }
     }
     (response, value)
 }

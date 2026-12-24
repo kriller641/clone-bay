@@ -7,7 +7,7 @@ use egui_extras::{Size, StripBuilder};
 
 use crate::formation_flow::{
     balance_note, nudged, parse_degrees, parse_distance_km, parse_factor, parse_km, range_label,
-    type_coordinate, type_distance, FormationFlow, Step, NUDGE,
+    type_coordinate, type_distance, FormationFlow, Step, Typing, NUDGE,
 };
 use crate::list_model::screen_title;
 use crate::list_model::{counted, format_decimal};
@@ -17,7 +17,7 @@ use crate::viewer::{self, Camera, Picked};
 use crate::widgets::Request;
 use crate::widgets::{
     footer, named, never_saved, problem_line, save_buttons, save_messages, typed_number,
-    unfinished_number, SaveButton,
+    unfinished_number, SaveButton, Typed,
 };
 
 /// How much of the room under the list the picture takes, each way, within
@@ -123,7 +123,7 @@ pub fn draw(ui: &mut egui::Ui, flow: &mut FormationFlow) -> Request {
 
     // Whatever this frame changes becomes one step that Undo can take back.
     let before = flow.formations.clone();
-    let mut typing = false;
+    let mut typing = Typing::No;
     let mut step = None;
     let body_height = ui.available_height();
     if flow.readable() {
@@ -383,7 +383,7 @@ fn history_buttons(ui: &mut egui::Ui, has_undo: bool, has_redo: bool) -> Option<
 fn formation_editor(
     ui: &mut egui::Ui,
     flow: &mut FormationFlow,
-    typing: &mut bool,
+    typing: &mut Typing,
     step: &mut Option<Step>,
 ) {
     let (has_undo, has_redo) = (flow.has_undo(), flow.has_redo());
@@ -406,7 +406,9 @@ fn formation_editor(
     ui.horizontal(|ui| {
         ui.label("Name");
         let name = egui::TextEdit::singleline(&mut formation.name).desired_width(220.0);
-        *typing |= ui.add(name).changed();
+        if ui.add(name).changed() {
+            *typing = Typing::Yes;
+        }
         if stores_choice && !in_use && ui.button("Default in game")
             .on_hover_text("Makes this the formation picked in the probe scanner the next time the game loads these settings. Takes effect when saved; it does not change a running game.")
             .clicked() {
@@ -456,10 +458,23 @@ fn formation_editor(
                     let mut moved = nudge_button(ui, MINUS, number, shrinks, *coordinate, -NUDGE);
                     let box_id = ui.id().with(("probe", id, index, axis));
                     let shown = format_decimal(*coordinate / KM);
-                    let (_, typed) =
-                        typed_number(ui, box_id, COORDINATE_BOX_WIDTH, shown, parse_km);
-                    if let Some(km) = typed {
-                        *typing |= type_coordinate(coordinate, km);
+                    let (_, typed) = typed_number(
+                        ui,
+                        box_id,
+                        COORDINATE_BOX_WIDTH,
+                        shown,
+                        *coordinate,
+                        parse_km,
+                    );
+                    match typed {
+                        Some(Typed::New(km)) if type_coordinate(coordinate, km) => {
+                            *typing = Typing::Yes
+                        }
+                        Some(Typed::Back(held)) => {
+                            *coordinate = held;
+                            *typing = Typing::TakenBack;
+                        }
+                        _ => {}
                     }
                     moved = moved.or(nudge_button(ui, PLUS, number, grows, *coordinate, NUDGE));
                     if let Some(moved) = moved {
@@ -481,10 +496,18 @@ fn formation_editor(
                     box_id,
                     COORDINATE_BOX_WIDTH,
                     shown.clone(),
+                    *probe,
                     parse_distance_km,
                 );
-                if let Some(km) = typed {
-                    *typing |= type_distance(probe, km, &shown);
+                match typed {
+                    Some(Typed::New(km)) if type_distance(probe, km, &shown) => {
+                        *typing = Typing::Yes
+                    }
+                    Some(Typed::Back(held)) => {
+                        *probe = held;
+                        *typing = Typing::TakenBack;
+                    }
+                    _ => {}
                 }
             }
             egui::ComboBox::from_id_salt(("range", index))
@@ -520,9 +543,16 @@ fn formation_editor(
         }
         let factor_id = ui.id().with("scale factor");
         let shown = format_decimal(tools.scale_factor);
-        let (_, typed) = typed_number(ui, factor_id, TOOL_BOX_WIDTH, shown, parse_factor);
+        let (_, typed) = typed_number(
+            ui,
+            factor_id,
+            TOOL_BOX_WIDTH,
+            shown,
+            tools.scale_factor,
+            parse_factor,
+        );
         never_saved(ui, factor_id);
-        if let Some(factor) = typed {
+        if let Some(Typed::New(factor) | Typed::Back(factor)) = typed {
             tools.scale_factor = factor;
         }
         if ui
@@ -551,9 +581,16 @@ fn formation_editor(
         ui.label("Turn by");
         let degrees_id = ui.id().with("turn degrees");
         let shown = format_decimal(tools.turn_degrees);
-        let (_, typed) = typed_number(ui, degrees_id, TOOL_BOX_WIDTH, shown, parse_degrees);
+        let (_, typed) = typed_number(
+            ui,
+            degrees_id,
+            TOOL_BOX_WIDTH,
+            shown,
+            tools.turn_degrees,
+            parse_degrees,
+        );
         never_saved(ui, degrees_id);
-        if let Some(degrees) = typed {
+        if let Some(Typed::New(degrees) | Typed::Back(degrees)) = typed {
             tools.turn_degrees = degrees;
         }
         ui.label("degrees clockwise, seen from");

@@ -45,6 +45,16 @@ impl Default for Tools {
     }
 }
 
+/// Whether a frame's change came from typing in a number box.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Typing {
+    No,
+    Yes,
+    /// The box was left with no number in it, so the probe went back to
+    /// where it was before the typing.
+    TakenBack,
+}
+
 /// The state of the probe formation screen for one settings file.
 pub struct FormationFlow {
     pub entry: SettingsFileEntry,
@@ -357,13 +367,33 @@ impl FormationFlow {
     /// that order, so that undoing isn't itself recorded as a change.
     /// `typing` and `now` are as for [`record_change`](Self::record_change).
     /// While a save runs, whatever the frame changed is put back instead.
-    pub fn finish_frame(&mut self, before: Formations, typing: bool, step: Option<Step>, now: f64) {
+    pub fn finish_frame(
+        &mut self,
+        before: Formations,
+        typing: Typing,
+        step: Option<Step>,
+        now: f64,
+    ) {
         if self.busy() {
             self.formations = before;
             return;
         }
         if self.formations != before {
-            self.record_change(before, typing, now);
+            let began = match typing {
+                Typing::TakenBack => self
+                    .undo_stack
+                    .iter()
+                    .rposition(|earlier| *earlier == self.formations),
+                Typing::No | Typing::Yes => None,
+            };
+            if let Some(began) = began {
+                // As it was before the typing: its steps, more than one if
+                // the user paused, have nothing left to take back.
+                self.undo_stack.truncate(began);
+                self.last_typing_at = None;
+            } else {
+                self.record_change(before, typing != Typing::No, now);
+            }
         }
         match step {
             Some(Step::Undo) => self.undo(),

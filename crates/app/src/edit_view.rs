@@ -18,7 +18,7 @@ use crate::theme;
 use crate::widgets::Request;
 use crate::widgets::{
     dot, footer, named, problem_line, save_buttons, save_messages, section, section_title,
-    typed_number, unfinished_number, SaveButton,
+    typed_number, unfinished_number, SaveButton, Typed,
 };
 
 /// The width kept for a setting's name, so the controls line up.
@@ -149,17 +149,11 @@ fn setting_row(ui: &mut egui::Ui, row: &mut Row, names: &NameBook) -> Option<(u6
                     // is: only what the user types is held to the range.
                     let box_id = ui.id().with(("whole", row.setting.id));
                     let (_, typed) =
-                        typed_number(ui, box_id, NUMBER_BOX_WIDTH, n.to_string(), |text| {
+                        typed_number(ui, box_id, NUMBER_BOX_WIDTH, n.to_string(), *n, |text| {
                             parse_whole(text, min, max)
                         });
                     ui.weak(format!("{min} to {max}"));
-                    match typed {
-                        Some(typed) if typed != *n => {
-                            *n = typed;
-                            true
-                        }
-                        _ => false,
-                    }
+                    take(typed, n)
                 }
                 (Kind::Word(options), Content::Word(chosen)) => {
                     name(ui, label);
@@ -173,23 +167,21 @@ fn setting_row(ui: &mut egui::Ui, row: &mut Row, names: &NameBook) -> Option<(u6
                     name(ui, label);
                     // Typed, never dragged; see `typed_number`.
                     let box_id = ui.id().with(("scaled", row.setting.id));
-                    let (_, typed) =
-                        typed_number(ui, box_id, NUMBER_BOX_WIDTH, format_decimal(*x), |text| {
-                            parse_decimal(text, min, max)
-                        });
+                    let (_, typed) = typed_number(
+                        ui,
+                        box_id,
+                        NUMBER_BOX_WIDTH,
+                        format_decimal(*x),
+                        *x,
+                        |text| parse_decimal(text, min, max),
+                    );
                     ui.label(unit);
                     ui.weak(format!(
                         "{} to {}",
                         format_decimal(min),
                         format_decimal(max)
                     ));
-                    match typed {
-                        Some(typed) if typed != *x => {
-                            *x = typed;
-                            true
-                        }
-                        _ => false,
-                    }
+                    take(typed, x)
                 }
                 (Kind::Number { min, max, shown }, Content::Number(x)) => {
                     name(ui, label);
@@ -201,7 +193,7 @@ fn setting_row(ui: &mut egui::Ui, row: &mut Row, names: &NameBook) -> Option<(u6
                         _ => None,
                     };
                     let text = shown_number(*x, shown, (min, max));
-                    let (_, typed) = typed_number(ui, box_id, NUMBER_BOX_WIDTH, text, |text| {
+                    let (_, typed) = typed_number(ui, box_id, NUMBER_BOX_WIDTH, text, *x, |text| {
                         parse_shown(text, shown, (min, max), stored)
                     });
                     ui.label(shown_unit(shown));
@@ -210,13 +202,7 @@ fn setting_row(ui: &mut egui::Ui, row: &mut Row, names: &NameBook) -> Option<(u6
                         shown_number(min, shown, (min, max)),
                         shown_number(max, shown, (min, max))
                     ));
-                    match typed {
-                        Some(typed) if typed != *x => {
-                            *x = typed;
-                            true
-                        }
-                        _ => false,
-                    }
+                    take(typed, x)
                 }
                 _ => {
                     name(ui, label);
@@ -466,20 +452,31 @@ const NUMBER_BOX_WIDTH: f32 = 70.0;
 /// The width of a distance box: room for seven digits.
 const DISTANCE_BOX_WIDTH: f32 = 90.0;
 
-/// A box for typing a distance in metres. Returns whether the distance
-/// changed.
-fn distance_box(ui: &mut egui::Ui, id: egui::Id, metres: &mut i64, min: i64, max: i64) -> bool {
-    let (response, typed) = typed_number(ui, id, DISTANCE_BOX_WIDTH, metres.to_string(), |text| {
-        parse_distance(text, min, max)
-    });
-    response.on_hover_text(format!("Type a distance from {min} to {max} metres"));
+/// Applies what came of typing in a setting's box. Returns whether that
+/// changed the setting.
+fn take<T: PartialEq>(typed: Option<Typed<T, T>>, value: &mut T) -> bool {
     match typed {
-        Some(parsed) if parsed != *metres => {
-            *metres = parsed;
+        Some(Typed::New(new) | Typed::Back(new)) if new != *value => {
+            *value = new;
             true
         }
         _ => false,
     }
+}
+
+/// A box for typing a distance in metres. Returns whether the distance
+/// changed.
+fn distance_box(ui: &mut egui::Ui, id: egui::Id, metres: &mut i64, min: i64, max: i64) -> bool {
+    let (response, typed) = typed_number(
+        ui,
+        id,
+        DISTANCE_BOX_WIDTH,
+        metres.to_string(),
+        *metres,
+        |text| parse_distance(text, min, max),
+    );
+    response.on_hover_text(format!("Type a distance from {min} to {max} metres"));
+    take(typed, metres)
 }
 
 /// The parts of a distance list's row that aren't the distances themselves.
