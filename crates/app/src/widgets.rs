@@ -292,8 +292,10 @@ pub fn section_title(ui: &mut egui::Ui, title: &str) {
 ///
 /// `shown` is the current value as text. While the box has focus it holds
 /// exactly what has been typed; `parse` decides whether that is a value.
-/// Text that isn't one is drawn in the problem colour and changes nothing,
-/// and when the box loses focus it goes back to `shown`. Returns the new
+/// Typing that can't be part of one is ignored (see `may_become`). What is
+/// left that isn't a value, such as "5" on the way to "500", is drawn in the
+/// problem colour and changes nothing, and when the box loses focus it goes
+/// back to `shown`. Returns the new
 /// value on the frame the typed text becomes (or changes to) a valid one.
 pub fn typed_number<T>(
     ui: &mut egui::Ui,
@@ -306,6 +308,8 @@ pub fn typed_number<T>(
     let is_typing = typed.is_some();
     let mut text = typed.unwrap_or(shown);
     let valid = !is_typing || parse(&text).is_some();
+    let before = text.clone();
+    let cursor_before = egui::text_edit::TextEditState::load(ui.ctx(), id);
     let mut edit = egui::TextEdit::singleline(&mut text)
         .id(id)
         .desired_width(width)
@@ -319,7 +323,16 @@ pub fn typed_number<T>(
         // Locked for a moment, by a save: what was being typed waits.
         return (response, None);
     }
-    let value = if response.changed() {
+    let refused = response.changed() && !may_become(&before, &text, |text| parse(text).is_some());
+    if refused {
+        text = before;
+        if let Some(cursor) = cursor_before {
+            cursor.store(ui.ctx(), id);
+        }
+        // This frame has already drawn what was refused.
+        ui.ctx().request_repaint();
+    }
+    let value = if response.changed() && !refused {
         parse(&text)
     } else {
         None
@@ -335,6 +348,31 @@ pub fn typed_number<T>(
         ui.data_mut(|data| data.remove::<String>(id));
     }
     (response, value)
+}
+
+/// Whether a number box that held `before` may hold `after`: a value, or
+/// something that typing more, or deleting, can still turn into one.
+/// Without this, typing "107" where 100 is the most would leave 10 as the
+/// setting while the box showed something else.
+fn may_become(before: &str, after: &str, is_value: impl Fn(&str) -> bool) -> bool {
+    // Deleting is always allowed, or a box could get stuck.
+    if is_value(after) || is_part_of(after, before) {
+        return true;
+    }
+    // Adding to a value never makes a better one once it has stopped being
+    // one: it has a stray character or is past the end of the range.
+    if is_value(before) && is_part_of(before, after) {
+        return false;
+    }
+    let after: String = after.chars().filter(|c| !matches!(c, ' ' | ',')).collect();
+    let digits = after.strip_prefix('-').unwrap_or(&after);
+    digits.chars().all(|c| c.is_ascii_digit() || c == '.') && digits.matches('.').count() <= 1
+}
+
+/// Whether `part` is `whole` with some characters taken out, or none.
+fn is_part_of(part: &str, whole: &str) -> bool {
+    let mut whole = whole.chars();
+    part.chars().all(|c| whole.any(|other| other == c))
 }
 
 /// Where `typed_number` notes the box being typed in, and what it holds,
@@ -479,6 +517,45 @@ mod tests {
     use egui_kittest::Harness;
 
     use super::*;
+
+    #[test]
+    fn a_number_box_takes_only_what_can_become_its_number() {
+        // Between 5 and 100, with decimals and an optional "km".
+        let is_value = |text: &str| {
+            let text = text.trim_end_matches("km").replace(',', "");
+            text.parse::<f64>()
+                .is_ok_and(|x| (5.0..=100.0).contains(&x))
+        };
+        let may = |before: &str, after: &str| may_become(before, after, is_value);
+        for (before, after) in [
+            ("50", "5"), // Deleting, down to nothing and from a bad start.
+            ("5", ""),
+            ("2x", "x"),
+            ("", "1"), // Too small yet, but on the way.
+            ("1", "15"),
+            ("50", "-"), // Typed over everything.
+            ("50", "3"),
+            ("", "."),
+            ("5", "5."),
+            ("5", "5km"),
+            ("50", "200"), // Whole numbers pasted over it: shown as wrong.
+        ] {
+            assert!(may(before, after), "{before:?} to {after:?}");
+        }
+        for (before, after) in [
+            ("20", "20x"),
+            ("10", "107"),
+            ("50", "-50"),
+            ("5.5", "5.5."),
+            ("50", "x"), // Typed over everything.
+            ("1", "1x"), // Not a value before either.
+            ("1.", "1.."),
+            ("1", "1-"),
+            ("", "e"),
+        ] {
+            assert!(!may(before, after), "{before:?} to {after:?}");
+        }
+    }
 
     #[test]
     fn a_sort_header_shows_which_way_its_column_is_sorted() {

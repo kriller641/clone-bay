@@ -1747,8 +1747,8 @@ fn half_typed_text_is_still_there_after_a_save() {
     let (index, _) = orbit_row(&ui);
     flow_mut(&mut ui).rows_mut()[index].add_input = "rav".to_owned();
     flow_mut(&mut ui).rows_mut()[index].confirm_clear = true;
-    // Not a number, so it isn't a value yet.
-    type_into(&mut ui, "20000", "20x");
+    // Too close to be taken, so it isn't a value yet.
+    type_into(&mut ui, "20000", "400");
     let typing_in = keyboard_on(&ui);
     assert!(typing_in.is_some());
     // So nothing is saved, and it stays there to be corrected.
@@ -1756,7 +1756,7 @@ fn half_typed_text_is_still_there_after_a_save() {
     settle(&mut ui);
     assert!(!flow(&ui).busy());
     assert_eq!(keyboard_on(&ui), typing_in);
-    assert!(!box_disabled(&ui, "20x"));
+    assert!(!box_disabled(&ui, "400"));
     // Leaving the box puts the value back, as ever.
     press_esc(&mut ui);
     assert!(!box_disabled(&ui, "20000"));
@@ -2383,8 +2383,15 @@ fn type_on(ui: &mut Ui, text: &str) {
     settle(ui);
 }
 
-// The box showed "4x" while 4, the last number typed on the way there, went
-// into the file.
+/// Types `text` over everything in the box being typed in.
+fn retype(ui: &mut Ui, text: &str) {
+    ui.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    ui.step();
+    type_on(ui, text);
+}
+
+// The box showed one thing while the last number it had taken went into the
+// file.
 #[test]
 fn nothing_is_saved_while_a_number_box_holds_something_that_isnt_a_number() {
     let dir = profile();
@@ -2392,19 +2399,18 @@ fn nothing_is_saved_while_a_number_box_holds_something_that_isnt_a_number() {
     let before = fs::read(&file).unwrap();
     let mut ui = edit_screen(dir.path(), EveStatus::NotRunning, "1");
     type_into(&mut ui, "2", "4");
-    type_on(&mut ui, "x");
+    retype(&mut ui, "9");
     press_save(&mut ui);
     settle(&mut ui);
     not_saving(&mut ui);
     assert_eq!(fs::read(&file).unwrap(), before);
     ui.get_by_label(
-        "Nothing was saved: \"4x\" isn't a number that box can take. Correct it, then save again.",
+        "Nothing was saved: \"9\" isn't a number that box can take. Correct it, then save again.",
     );
     // What was typed is still there to correct.
-    assert!(!box_disabled(&ui, "4x"));
+    assert!(!box_disabled(&ui, "9"));
 
-    ui.key_press(egui::Key::Backspace);
-    settle(&mut ui);
+    retype(&mut ui, "4");
     press_save(&mut ui);
     ui.step();
     not_saving(&mut ui);
@@ -2441,11 +2447,11 @@ fn a_number_box_that_has_been_left_no_longer_stops_a_save() {
     let dir = profile();
     let mut ui = edit_screen(dir.path(), EveStatus::NotRunning, "1");
     type_into(&mut ui, "2", "4");
-    type_on(&mut ui, "x");
+    retype(&mut ui, "9");
     // Leaving the box puts the number the setting has back in sight.
     ui.key_press(egui::Key::Tab);
     settle(&mut ui);
-    assert_eq!(ui.query_all_by_value("4x").count(), 0);
+    assert_eq!(ui.query_all_by_value("9").count(), 0);
     press_save(&mut ui);
     ui.step();
     not_saving(&mut ui);
@@ -2463,7 +2469,7 @@ fn save_and_leave_stays_when_a_number_is_half_typed() {
     let before = fs::read(&file).unwrap();
     let mut ui = edit_screen(dir.path(), EveStatus::NotRunning, "1");
     type_into(&mut ui, "2", "4");
-    type_on(&mut ui, "x");
+    retype(&mut ui, "9");
     ui.state_mut().state.request_close();
     ui.state_mut().state.save_and_leave();
     settle(&mut ui);
@@ -2471,4 +2477,40 @@ fn save_and_leave_stays_when_a_number_is_half_typed() {
     assert_eq!(fs::read(&file).unwrap(), before);
     let problem = flow(&ui).problem.clone().unwrap();
     assert!(problem.starts_with("Nothing was saved"), "{problem}");
+}
+
+// Typing 107 into a box that takes 0 to 100 left 10 as the setting, and a
+// click on Save wrote that.
+#[test]
+fn a_number_box_ignores_typing_that_cant_be_part_of_its_number() {
+    let dir = profile();
+    let mut ui = edit_screen(dir.path(), EveStatus::NotRunning, "1");
+    type_into(&mut ui, "25", "1");
+    for (key, shown) in [
+        ("0", "10"),
+        ("7", "10"),
+        ("x", "10"),
+        (".", "10."),
+        ("5", "10.5"),
+    ] {
+        type_on(&mut ui, key);
+        assert!(!box_disabled(&ui, shown), "after {key}");
+    }
+    assert_eq!(
+        draft(&ui, "window_transparency"),
+        Some(Content::Number(0.105))
+    );
+    // The next key still goes where the cursor was, not one further on.
+    ui.key_press(egui::Key::ArrowLeft);
+    ui.step();
+    type_on(&mut ui, "x");
+    type_on(&mut ui, "2");
+    assert!(!box_disabled(&ui, "10.25"));
+
+    // What the box shows is what a click on Save writes.
+    save(&mut ui);
+    assert_eq!(
+        account_value(dir.path(), "window_transparency"),
+        Reading::Stored(Content::Number(0.1025))
+    );
 }

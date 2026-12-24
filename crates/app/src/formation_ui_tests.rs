@@ -1709,6 +1709,13 @@ fn type_on(ui: &mut Ui, text: &str) {
     settle(ui);
 }
 
+/// Types `text` over everything in the box being typed in.
+fn retype(ui: &mut Ui, text: &str) {
+    ui.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    ui.step();
+    type_on(ui, text);
+}
+
 #[test]
 fn a_position_that_isnt_a_number_stops_a_save() {
     let dir = profile();
@@ -1719,13 +1726,14 @@ fn a_position_that_isnt_a_number_stops_a_save() {
     let north = flow(&ui).formations.get(id).unwrap().probes[0].z;
     type_into(&mut ui, &format_decimal(north / 1000.0), "700");
     type_on(&mut ui, "x");
+    assert_eq!(ui.query_all_by_value("700x").count(), 0);
+    retype(&mut ui, "-");
     press_save(&mut ui);
     assert_eq!(fs::read(&file).unwrap(), before);
     let problem = flow(&ui).problem.clone().unwrap();
-    assert!(problem.contains("\"700x\" isn't a number"), "{problem}");
+    assert!(problem.contains("\"-\" isn't a number"), "{problem}");
 
-    ui.key_press(egui::Key::Backspace);
-    settle(&mut ui);
+    retype(&mut ui, "700");
     press_save(&mut ui);
     assert_eq!(flow(&ui).problem, None);
     assert_eq!(on_disk(dir.path()).get(id).unwrap().probes[0].z, 700_000.0);
@@ -1746,15 +1754,14 @@ fn the_scale_and_turn_boxes_dont_stop_a_save() {
         } else {
             tools.scale_factor
         };
-        type_into(&mut ui, &format_decimal(shown), "3");
-        type_on(&mut ui, "x");
+        type_into(&mut ui, &format_decimal(shown), "-");
         let typing_in = ui.ctx.memory(|memory| memory.focused());
         assert!(typing_in.is_some());
         press_save(&mut ui);
         assert_eq!(flow(&ui).problem, None);
         assert_ne!(fs::read(&file).unwrap(), before);
         // What was half typed is still there, with the keyboard on it.
-        assert!(ui.query_all_by_value("3x").count() > 0);
+        assert!(ui.query_all_by_value("-").count() > 0);
         assert_eq!(ui.ctx.memory(|memory| memory.focused()), typing_in);
     }
 }
