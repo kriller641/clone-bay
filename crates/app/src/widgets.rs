@@ -29,8 +29,17 @@ pub fn primary_button(text: &str, enabled: bool) -> egui::Button<'_> {
     if !enabled {
         return egui::Button::new(text);
     }
+    filled_button(text, theme::ACCENT)
+}
+
+/// The button that gets a new version, in a colour nothing else has.
+pub fn update_button(text: &str) -> egui::Button<'_> {
+    filled_button(text, theme::UPDATE)
+}
+
+fn filled_button(text: &str, fill: egui::Color32) -> egui::Button<'_> {
     let text = egui::RichText::new(text).color(theme::ON_ACCENT).strong();
-    egui::Button::new(text).fill(theme::ACCENT)
+    egui::Button::new(text).fill(fill)
 }
 
 /// A coloured dot followed by text, for a state that should stand out.
@@ -66,8 +75,19 @@ pub fn steady<R>(
 
 /// A tinted band across the screen holding something the user should read.
 pub fn note(ui: &mut egui::Ui, fill: egui::Color32, contents: impl FnOnce(&mut egui::Ui)) {
+    outlined_note(ui, fill, egui::Stroke::NONE, contents);
+}
+
+/// A [`note`] with a line round it, for one that should catch the eye.
+pub fn outlined_note(
+    ui: &mut egui::Ui,
+    fill: egui::Color32,
+    outline: egui::Stroke,
+    contents: impl FnOnce(&mut egui::Ui),
+) {
     egui::Frame::new()
         .fill(fill)
+        .stroke(outline)
         .corner_radius(4)
         .inner_margin(egui::Margin::symmetric(10, 6))
         .show(ui, |ui| {

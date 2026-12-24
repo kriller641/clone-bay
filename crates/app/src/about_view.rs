@@ -76,8 +76,8 @@ const SAFETY: [&str; 3] = [
 
 /// What goes online, as in the README.
 const ONLINE: &str = "Character, ship and system names are looked up from CCP's public API, and \
-                      once a day it checks GitHub for a newer version. Nothing else leaves your \
-                      PC.";
+                      each time it opens it checks GitHub for a newer version. Nothing else \
+                      leaves your PC.";
 
 /// Who the app builds on: the name that stands out, then the rest. Keep it
 /// in step with "Credits" in the README.

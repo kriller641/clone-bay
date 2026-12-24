@@ -23,6 +23,9 @@ pub const DIM: Color32 = Color32::from_rgb(0x93, 0xa2, 0xb4);
 pub const ACCENT: Color32 = Color32::from_rgb(0x5a, 0xa9, 0xee);
 pub const ON_ACCENT: Color32 = Color32::from_rgb(0x08, 0x13, 0x1f);
 const SELECTED: Color32 = Color32::from_rgb(0x1a, 0x35, 0x50);
+/// What offers a new version, and nothing else. Yellower and brighter than
+/// `WARNING`, as the two can be on screen together.
+pub const UPDATE: Color32 = Color32::from_rgb(0xff, 0xd8, 0x3d);
 pub const OK: Color32 = Color32::from_rgb(0x62, 0xc4, 0x8f);
 pub const WARNING: Color32 = Color32::from_rgb(0xe9, 0xb0, 0x4a);
 pub const PROBLEM: Color32 = Color32::from_rgb(0xf4, 0x77, 0x6c);
@@ -136,7 +139,14 @@ mod tests {
             );
         }
         assert!(contrast(ON_ACCENT, ACCENT) >= 4.5);
+        assert!(contrast(ON_ACCENT, UPDATE) >= 4.5);
         assert!(contrast(TEXT, RAISED) >= 4.5);
+    }
+
+    #[test]
+    fn an_update_stands_out_from_the_notice_it_is_in() {
+        let ratio = contrast(UPDATE, NOTE);
+        assert!(ratio >= 7.0, "it is only {ratio:.1}");
     }
 
     /// `colour` as it looks when drawn over `behind` with `alpha`.

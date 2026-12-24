@@ -61,7 +61,9 @@ pub struct UpdateFlow {
 }
 
 impl UpdateFlow {
-    /// Looks for a newer version in the background if a check is due.
+    /// Looks for a newer version in the background, unless that is
+    /// switched off. It looks every time the app opens, so an update that was
+    /// put off is offered again and a check that failed is made up for.
     pub fn new(updater: Updater, wake: Wake, updated_from: Option<String>) -> Self {
         // A prefs file that can't be read counts as never having been
         // written: checking is on.
@@ -78,17 +80,13 @@ impl UpdateFlow {
             updated_from,
             events: None,
         };
-        if flow.prefs.due((flow.updater.now)()) {
+        if flow.prefs.check {
             flow.start_check();
         }
         flow
     }
 
     fn start_check(&mut self) {
-        // Remembered whether or not the check works out, so a PC that is
-        // offline asks once a day, not at every start.
-        self.prefs.last_check = Some((self.updater.now)());
-        self.save_prefs();
         let source = Arc::clone(&self.updater.source);
         let keys = Arc::clone(&self.updater.keys);
         let (running, wake) = (self.updater.running, Arc::clone(&self.wake));
@@ -321,7 +319,7 @@ mod tests {
     use clone_bay_core::update_prefs::UpdatePrefs;
 
     use super::*;
-    use crate::services::test_support::{fake_updater, FAKE_NOW};
+    use crate::services::test_support::fake_updater;
     use crate::state::test_support::quiet;
 
     /// Takes in background results until `ready`.
@@ -349,7 +347,7 @@ mod tests {
     }
 
     #[test]
-    fn a_newer_version_is_offered_and_the_check_is_remembered() {
+    fn a_newer_version_is_offered() {
         let dir = tempfile::tempdir().unwrap();
         let (updater, _, _) = fake_updater(dir.path(), "0.1.5");
         let mut flow = UpdateFlow::new(updater, quiet(), None);
@@ -360,8 +358,25 @@ mod tests {
                 "Clone Bay 0.1.5 is available.".to_owned()
             ))
         );
-        let saved = UpdatePrefs::load(&dir.path().join("update.tsv")).unwrap();
-        assert_eq!(saved.last_check, Some(FAKE_NOW));
+    }
+
+    #[test]
+    fn it_looks_every_time_the_app_opens() {
+        let dir = tempfile::tempdir().unwrap();
+        let (updater, release, _) = fake_updater(dir.path(), "0.1.5");
+        // Written by 0.1.7, which would have waited a day from this time.
+        let just_now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let saved = format!("check\t1\nlast_check\t{just_now}\n");
+        fs::write(dir.path().join("update.tsv"), saved).unwrap();
+        for opened in 1..=2 {
+            let mut flow = UpdateFlow::new(updater.clone(), quiet(), None);
+            wait(&mut flow, offered);
+            // The listing and its signature.
+            assert_eq!(*release.requests.lock().unwrap(), 2 * opened);
+        }
     }
 
     #[test]
@@ -375,25 +390,15 @@ mod tests {
     }
 
     #[test]
-    fn nothing_is_asked_when_checking_is_off_or_was_done_today() {
-        for prefs in [
-            UpdatePrefs {
-                check: false,
-                last_check: None,
-            },
-            UpdatePrefs {
-                check: true,
-                last_check: Some(FAKE_NOW - 60),
-            },
-        ] {
-            let dir = tempfile::tempdir().unwrap();
-            let (updater, release, _) = fake_updater(dir.path(), "0.1.5");
-            prefs.save(&dir.path().join("update.tsv")).unwrap();
-            let mut flow = UpdateFlow::new(updater, quiet(), None);
-            wait(&mut flow, settled);
-            assert_eq!(flow.notice(), None);
-            assert_eq!(*release.requests.lock().unwrap(), 0);
-        }
+    fn nothing_is_asked_when_checking_is_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let (updater, release, _) = fake_updater(dir.path(), "0.1.5");
+        let off = UpdatePrefs { check: false };
+        off.save(&dir.path().join("update.tsv")).unwrap();
+        let mut flow = UpdateFlow::new(updater, quiet(), None);
+        wait(&mut flow, settled);
+        assert_eq!(flow.notice(), None);
+        assert_eq!(*release.requests.lock().unwrap(), 0);
     }
 
     #[test]

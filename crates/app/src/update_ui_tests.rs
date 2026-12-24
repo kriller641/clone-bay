@@ -5,12 +5,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use clone_bay_core::update_prefs::UpdatePrefs;
+use eframe::egui;
 
 use crate::app::test_support::{click, closing, harness_with, settle, shows, wait_until, Ui};
 use crate::services::test_support::{fake_updater, UpdaterLog};
 use crate::services::Services;
 use crate::state::test_support::eve_root;
 use crate::state::Screen;
+use crate::theme;
 
 const TICK_BOX: &str = "Check for updates when Clone Bay opens";
 
@@ -121,7 +123,46 @@ fn an_update_that_finishes_on_another_screen_waits_for_the_file_list() {
     harness.state_mut().state.go_back();
     settle(&mut harness);
     assert!(shows(&harness, "Clone Bay 0.1.5 is ready."));
+    assert_eq!(update_coloured(&harness), (1, 1));
     click(&mut harness, "Restart to update");
     assert!(harness.state().state.close_window);
     assert_eq!(*log.started.lock().unwrap(), ["0.1.4"]);
+}
+
+/// How many shapes are filled with the update colour, and how many are
+/// outlined in it.
+fn update_coloured(ui: &Ui) -> (usize, usize) {
+    let rects = ui
+        .output()
+        .shapes
+        .iter()
+        .filter_map(|shape| match &shape.shape {
+            egui::Shape::Rect(rect) => Some(rect),
+            _ => None,
+        });
+    rects.fold((0, 0), |(filled, outlined), rect| {
+        (
+            filled + usize::from(rect.fill == theme::UPDATE),
+            outlined + usize::from(rect.stroke.color == theme::UPDATE && rect.stroke.width > 0.0),
+        )
+    })
+}
+
+#[test]
+fn only_a_version_to_get_is_shown_in_the_update_colour() {
+    let (dir, root) = (tempfile::tempdir().unwrap(), eve_root());
+    let (harness, _, _) = app_offered(dir.path(), root.path(), "0.1.4");
+    assert_eq!(update_coloured(&harness), (0, 0));
+
+    let (mut harness, log, _) = app_offered(dir.path(), root.path(), "0.1.5");
+    settle(&mut harness);
+    // "Update", but not "What's new", and the line round the notice.
+    assert_eq!(update_coloured(&harness), (1, 1));
+
+    *log.self_test_fails.lock().unwrap() = true;
+    click(&mut harness, "Update");
+    wait_until(&mut harness, update_settled);
+    settle(&mut harness);
+    assert!(shows(&harness, "Open the download page"));
+    assert_eq!(update_coloured(&harness), (0, 0));
 }

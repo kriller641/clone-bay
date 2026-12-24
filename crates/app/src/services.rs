@@ -81,11 +81,8 @@ pub struct Updater {
     pub running: Version,
     /// The running exe's file.
     pub exe: PathBuf,
-    /// Where the tick box and the time of the last check are kept. `None`
-    /// means they last only as long as the window is open.
+    /// Where the tick box is kept. `None` means it lasts only as long as the window is open.
     pub prefs_file: Option<PathBuf>,
-    /// The time, in seconds since 1970.
-    pub now: Arc<dyn Fn() -> u64 + Send + Sync>,
     /// Runs a downloaded exe to prove it starts and is the version given.
     pub self_test: Arc<ExeAction>,
     /// Puts the downloaded exe in place of the running one (`exe`), keeping
@@ -179,11 +176,6 @@ fn real_updater() -> Option<Updater> {
         running,
         exe,
         prefs_file: platform::app_data_dir().map(|folder| folder.join(UPDATE_FILE)),
-        now: Arc::new(|| {
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |since| since.as_secs())
-        }),
         self_test: Arc::new(|staged, version| {
             install::self_test(staged, version, SELF_TEST_LIMIT).map_err(|error| error.to_string())
         }),
@@ -364,9 +356,6 @@ pub mod test_support {
         pub start_fails: Mutex<bool>,
     }
 
-    /// The time every fake updater reports.
-    pub const FAKE_NOW: u64 = 1_000_000;
-
     /// An updater running 0.1.4 from `dir/clone-bay.exe` (holding `old`),
     /// with a signed release of `offered` whose exe holds `new exe`.
     pub fn fake_updater(dir: &Path, offered: &str) -> (Updater, Arc<FakeRelease>, Arc<UpdaterLog>) {
@@ -401,7 +390,6 @@ pub mod test_support {
             running: Version::parse("0.1.4").unwrap(),
             exe,
             prefs_file: Some(dir.join("update.tsv")),
-            now: Arc::new(|| FAKE_NOW),
             self_test: Arc::new(move |_, _| {
                 if *testing.self_test_fails.lock().unwrap() {
                     Err("the new version didn't run properly when it was checked".to_owned())

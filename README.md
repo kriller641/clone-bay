@@ -36,9 +36,9 @@ first time you run it. Choose "More info", then "Run anyway".
   backs up exactly what it replaces, so it can be undone too.
 - Anything the app can't read with certainty is left alone.
 
-Character, ship and system names are looked up from CCP's public API. Once a
-day the app checks GitHub for a newer version, which it installs with one
-click; untick "Check for updates when Clone Bay opens" on the About page to
+Character, ship and system names are looked up from CCP's public API. Each
+time it opens the app checks GitHub for a newer version, which it installs with
+one click; untick "Check for updates when Clone Bay opens" on the About page to
 stop that. Nothing else leaves your PC.
 
 ## Check a download

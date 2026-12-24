@@ -31,8 +31,8 @@ use crate::theme;
 use crate::update_flow::{Notice, UpdateFlow};
 use crate::widgets::Request;
 use crate::widgets::{
-    back_requested, marker, named, note, panel_frame, primary_button, remember_typing, sort_header,
-    steady,
+    back_requested, marker, named, note, outlined_note, panel_frame, primary_button,
+    remember_typing, sort_header, steady, update_button,
 };
 use crate::window_fit::WindowFit;
 
@@ -140,15 +140,22 @@ impl App {
             Notice::Failed(_) => theme::CAUTION,
             _ => theme::NOTE,
         };
+        // Only while there is a new version to get.
+        let outline = match notice {
+            Notice::Available(_) | Notice::Downloading(_) | Notice::Ready(_) => {
+                egui::Stroke::new(1.0, theme::UPDATE)
+            }
+            Notice::Updated(_) | Notice::Failed(_) => egui::Stroke::NONE,
+        };
         // What was clicked, acted on after the band is drawn.
         let mut update = false;
         let mut restart = false;
         let mut page = false;
         let mut dismiss = false;
-        note(ui, fill, |ui| match &notice {
+        outlined_note(ui, fill, outline, |ui| match &notice {
             Notice::Available(text) => {
                 ui.label(text);
-                update = ui.button("Update").clicked();
+                update = ui.add(update_button("Update")).clicked();
                 page = ui.button("What's new").clicked();
             }
             Notice::Downloading(text) => {
@@ -157,7 +164,7 @@ impl App {
             }
             Notice::Ready(text) => {
                 ui.label(text);
-                restart = ui.button("Restart to update").clicked();
+                restart = ui.add(update_button("Restart to update")).clicked();
             }
             Notice::Failed(text) => {
                 ui.label(text);
