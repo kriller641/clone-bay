@@ -62,9 +62,16 @@ pub const PROTECTED: &[Rule] = &[
         section: "ui",
         prefix: CONTRACT_OWNER,
     },
+    // The autopilot route: where this character is flying right now. The
+    // avoided systems (`autopilot_avoidance2`) are a preference and copy.
+    Rule::KeyPrefix {
+        section: "ui",
+        prefix: AUTOPILOT_ROUTE,
+    },
 ];
 
 const CONTRACT_OWNER: &str = "mycontracts_filter_owner";
+const AUTOPILOT_ROUTE: &str = "autopilot_waypoints";
 
 const FAVOURITE_DRONES: &str = "drones_favoriteGroupID_";
 
@@ -366,6 +373,7 @@ fn describe_part(part: &ProtectedPart) -> Option<String> {
             None => Some("chat channels".to_owned()),
         },
         ("ui", Some(CONTRACT_OWNER)) => Some("contract owner filter".to_owned()),
+        ("ui", Some(AUTOPILOT_ROUTE)) => Some("autopilot route".to_owned()),
         (_, Some(key)) => Some(key.to_owned()),
         (section, None) => Some(format!("the '{section}' section")),
     }
@@ -977,6 +985,53 @@ mod tests {
         assert_eq!(
             describe(&protected_parts(&source, PROTECTED).unwrap()),
             ["contract owner filter"]
+        );
+    }
+
+    /// The autopilot route is where this character is flying; a copy must
+    /// not send the target to the source's destination. The avoided systems
+    /// are a preference and still copy.
+    #[test]
+    fn the_autopilot_route_stays_the_targets() {
+        let file = |station: i64, avoid: i64| {
+            dict(&[(
+                b("ui"),
+                dict(&[
+                    (
+                        b("autopilot_waypoints"),
+                        stamped(1, Value::List(vec![Value::Int(station)])),
+                    ),
+                    (
+                        b("autopilot_avoidance2"),
+                        stamped(1, Value::List(vec![Value::Int(avoid)])),
+                    ),
+                ]),
+            )])
+        };
+        let (source, target) = (file(60014056, 30000142), file(60003760, 30002187));
+        assert_eq!(
+            part_names(&source),
+            [("ui".to_owned(), Some("autopilot_waypoints".to_owned()))]
+        );
+        let built = check(&source, &target);
+        let Value::Dict(sections) = &built else {
+            panic!("not a dict");
+        };
+        let [(_, Value::Dict(ui))] = &sections[..] else {
+            panic!("expected only a ui section");
+        };
+        let value = |key: &str| ui.iter().find(|(name, _)| *name == b(key)).map(|(_, v)| v);
+        assert_eq!(
+            value("autopilot_waypoints"),
+            Some(&stamped(1, Value::List(vec![Value::Int(60003760)])))
+        );
+        assert_eq!(
+            value("autopilot_avoidance2"),
+            Some(&stamped(1, Value::List(vec![Value::Int(30000142)])))
+        );
+        assert_eq!(
+            describe(&protected_parts(&source, PROTECTED).unwrap()),
+            ["autopilot route"]
         );
     }
 
