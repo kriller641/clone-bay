@@ -55,7 +55,16 @@ pub const PROTECTED: &[Rule] = &[
         section: "ui",
         prefix: "chatchannels",
     },
+    // The My Contracts "Owner" choice. It is stored as a name (the
+    // character's own or its corporation's), which another character can't
+    // choose.
+    Rule::KeyPrefix {
+        section: "ui",
+        prefix: CONTRACT_OWNER,
+    },
 ];
+
+const CONTRACT_OWNER: &str = "mycontracts_filter_owner";
 
 const FAVOURITE_DRONES: &str = "drones_favoriteGroupID_";
 
@@ -356,6 +365,7 @@ fn describe_part(part: &ProtectedPart) -> Option<String> {
             Some(n) => Some(format!("{n} chat channels")),
             None => Some("chat channels".to_owned()),
         },
+        ("ui", Some(CONTRACT_OWNER)) => Some("contract owner filter".to_owned()),
         (_, Some(key)) => Some(key.to_owned()),
         (section, None) => Some(format!("the '{section}' section")),
     }
@@ -920,6 +930,54 @@ mod tests {
             ["chat channels"]
         );
         assert_eq!(described(channels(2)), ["chat channels"]);
+    }
+
+    /// The My Contracts "Owner" choice is stored as a name: the character's
+    /// own or its corporation's. Another character can't choose that name, so
+    /// each file keeps its own. The other contract filters still copy.
+    #[test]
+    fn the_contract_owner_filter_stays_the_targets() {
+        let file = |owner: &str, status: i64| {
+            dict(&[(
+                b("ui"),
+                dict(&[
+                    (
+                        b("mycontracts_filter_owner"),
+                        stamped(1, Value::Str(owner.to_owned())),
+                    ),
+                    (
+                        b("mycontracts_filter_status"),
+                        stamped(1, Value::Int(status)),
+                    ),
+                ]),
+            )])
+        };
+        let (source, target) = (file("Memento. Mori.", 1), file("Dictor Alt", 2));
+        assert_eq!(
+            part_names(&source),
+            [("ui".to_owned(), Some("mycontracts_filter_owner".to_owned()))]
+        );
+        let built = check(&source, &target);
+        let ui = match &built {
+            Value::Dict(sections) => match &sections[..] {
+                [(_, Value::Dict(ui))] => ui.clone(),
+                _ => panic!("expected only a ui section"),
+            },
+            _ => panic!("not a dict"),
+        };
+        let value = |key: &str| ui.iter().find(|(name, _)| *name == b(key)).map(|(_, v)| v);
+        assert_eq!(
+            value("mycontracts_filter_owner"),
+            Some(&stamped(1, Value::Str("Dictor Alt".to_owned())))
+        );
+        assert_eq!(
+            value("mycontracts_filter_status"),
+            Some(&stamped(1, Value::Int(1)))
+        );
+        assert_eq!(
+            describe(&protected_parts(&source, PROTECTED).unwrap()),
+            ["contract owner filter"]
+        );
     }
 
     /// A character whose module settings are stored before its `ui` section

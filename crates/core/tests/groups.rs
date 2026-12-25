@@ -352,6 +352,38 @@ fn account_groups_do_not_apply_to_character_files() {
     assert_eq!(origin(&built, "windows", "open").as_deref(), Some("T"));
 }
 
+/// "Everything else" carries the character's other settings, but not the
+/// My Contracts owner, which names the source character or its corporation.
+#[test]
+fn everything_else_leaves_the_targets_contract_owner_filter() {
+    let with_owner = |tag: &str| {
+        let Value::Dict(mut sections) = character(tag, None) else {
+            panic!("not a dict");
+        };
+        let Some((_, Value::Dict(ui))) = sections.iter_mut().find(|(name, _)| *name == b("ui"))
+        else {
+            panic!("no ui");
+        };
+        ui.push((b("mycontracts_filter_owner"), from(tag)));
+        Value::Dict(sections)
+    };
+    let selection = Selection {
+        everything_else: true,
+        ..Selection::default()
+    };
+    let built = check(
+        &with_owner("S"),
+        &with_owner("T"),
+        FileKind::Character,
+        &selection,
+    );
+    assert_eq!(
+        origin(&built, "ui", "mycontracts_filter_owner").as_deref(),
+        Some("T")
+    );
+    assert_eq!(origin(&built, "ui", "listgroups").as_deref(), Some("S"));
+}
+
 #[test]
 fn character_groups_work_on_sections_and_prefixes() {
     let (source, target) = (character("S", None), character("T", None));
